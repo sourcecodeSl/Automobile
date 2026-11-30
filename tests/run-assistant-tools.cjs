@@ -26,9 +26,10 @@ function mysql(sql) {
   return result.stdout.trim()
 }
 
-function runPhp(mode) {
+function runPhp(mode, script = 'tests/assistant-tools.php') {
   const result = spawnSync(path.join(local, 'php', 'php.exe'), [
-    '-n', '-d', 'extension_dir=.local-dev/php/ext', '-d', 'extension=pdo_mysql', 'tests/assistant-tools.php', mode,
+    '-n', '-d', 'extension_dir=.local-dev/php/ext', '-d', 'extension=pdo_mysql',
+    ...(mode === 'live' ? ['-d', 'extension=curl'] : []), script, mode,
   ], { cwd: root, stdio: 'inherit', env: { ...process.env, AUTOMOBILE_TEST_DB: database, AUTOMOBILE_TEST_PASSWORD: password } })
   if (result.status !== 0) throw new Error('Day 2 PHP tool checks failed')
 }
@@ -66,8 +67,14 @@ try {
   mysql(`GRANT SELECT ON ${database}.assistant_public_vehicles TO '${reader}'@'127.0.0.1';
     GRANT SELECT ON ${database}.assistant_public_images TO '${reader}'@'127.0.0.1';`)
   runPhp('baseline')
+  if (process.argv.includes('--conversation')) runPhp('baseline', 'tests/assistant-conversation.php')
+  if (process.argv.includes('--live-gemini')) {
+    runPhp('live', 'tests/assistant-gemini-live.php')
+    return
+  }
   mysql(`UPDATE ${database}.sale_vehicles SET status='reserved' WHERE id=101;`)
   runPhp('status_changed')
+  if (process.argv.includes('--conversation')) runPhp('status_changed', 'tests/assistant-conversation.php')
   mysql(`UPDATE ${database}.sale_vehicles SET status='sold' WHERE status='available';`)
   runPhp('empty')
 } finally {

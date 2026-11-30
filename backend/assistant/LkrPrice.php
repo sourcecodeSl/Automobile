@@ -23,8 +23,13 @@ final class LkrPrice
             8 => 'millions?|m|මිලියන',
             9 => 'crores?|koti|කෝටි',
         ];
-        if ($expression === 'කෝටියක්') {
-            return '10000000.00';
+        $wordAmounts = [
+            'ලක්ෂ සියයක්' => '10000000.00', 'laksha siyak' => '10000000.00',
+            'කෝටියක්' => '10000000.00', 'one crore' => '10000000.00',
+            'කෝටි එකහමාරක්' => '15000000.00',
+        ];
+        if (isset($wordAmounts[strtolower($expression)])) {
+            return $wordAmounts[strtolower($expression)];
         }
         foreach ($units as $places => $unit) {
             if (preg_match("~^(?:$currency\s*)?(?:($number)\s*(?:$unit)|(?:$unit)\s*($number)(?:ක්)?)(?:\s*$currency)?$~iuD",

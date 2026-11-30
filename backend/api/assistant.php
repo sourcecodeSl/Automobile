@@ -2,6 +2,8 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../assistant/config.php';
+require_once __DIR__ . '/../assistant/AssistantConversation.php';
+require_once __DIR__ . '/../assistant/GeminiProvider.php';
 
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-store');
@@ -19,6 +21,7 @@ function assistantError(int $status, string $code, string $message): never
 }
 
 try {
+    $started = hrtime(true);
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
         header('Allow: POST');
         assistantError(405, 'method_not_allowed', 'Use POST.');
@@ -52,7 +55,95 @@ try {
         || mb_strlen($input->message, 'UTF-8') > $config['maxInputLength']) {
         assistantError(422, 'invalid_message', 'Send a non-empty message within the configured length limit.');
     }
-    assistantError(501, 'chat_not_implemented', 'Chat is unavailable in this release.');
+    // A private local test router may inject an adapter in PHP scope. HTTP inputs cannot.
+    if (getenv('AUTOMOBILE_LOCAL_API') !== '1' || !in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)) {
+        assistantError(501, 'chat_not_implemented', 'Chat is unavailable in this environment.');
+    }
+    if (!(($assistantProvider ?? null) instanceof AssistantProvider) && $config['provider'] === 'gemini') {
+        $assistantProvider = GeminiProvider::fromConfig($config, getenv('AI_GEMINI_TRACE_TOOLS') === '1');
+    }
+    if (!(($assistantProvider ?? null) instanceof AssistantProvider)) {
+        assistantError(501, 'chat_not_implemented', 'Chat is unavailable in this release.');
+    }
+    $deadline = $started + $config['timeout'] * 1_000_000_000;
+    session_name('dn_assistant');
+    session_cache_limiter('');
+    if (!session_start([
+        'use_strict_mode' => 1, 'use_only_cookies' => 1, 'use_trans_sid' => 0,
+        'cookie_httponly' => true, 'cookie_samesite' => 'Lax',
+        'cookie_secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+        'cookie_path' => '/backend/api/assistant.php', 'gc_maxlifetime' => 900,
+    ])) {
+        throw new AssistantFailure('provider_unavailable');
+    }
+    try {
+        $now = time();
+        if (($_SESSION['assistantTouchedAt'] ?? 0) <= $now - 900) {
+            unset($_SESSION['assistantState']);
+        }
+        $requests = array_values(array_filter($_SESSION['assistantRequests'] ?? [], fn (int $time) => $time > $now - 60));
+        if (count($requests) >= $config['sessionRequestsPerMinute']) {
+            header('Retry-After: ' . max(1, $requests[0] + 60 - $now));
+            throw new AssistantFailure('conversation_rate_limited');
+        }
+        $requests[] = $now;
+        $_SESSION['assistantRequests'] = $requests;
+        AssistantConversation::remaining($deadline);
+        $conversation = new AssistantConversation(
+            $assistantProvider, new InventoryTools(new PublicInventory(assistantPdo(), $config['maxToolResults'])), $config
+        );
+        $state = $_SESSION['assistantState'] ?? [];
+        $reply = $conversation->reply($input->message, $state, $deadline);
+        $_SESSION['assistantState'] = $state;
+        $_SESSION['assistantTouchedAt'] = $now;
+    } finally {
+        session_write_close();
+        if ($assistantProvider instanceof GeminiProvider) {
+            $metrics = $assistantProvider->metrics();
+            if (getenv('AI_GEMINI_TRACE_TOOLS') === '1') {
+                $observations = $assistantProvider->observations();
+                $metrics['tools'] = array_column($observations['tools'], 'name');
+                if ($config['geminiSyntheticOnly'] && isset($reply)) {
+                    $metrics['attributes'] = $observations['decision']['attributes'] ?? [];
+                    $metrics['arguments'] = array_map(static function (array $tool): array {
+                        $public = [];
+                        foreach ($tool['generatedArguments'] as $field => $value) {
+                            if (is_int($value) || (is_array($value) && array_is_list($value)
+                                && $field === 'ids' && count(array_filter($value, 'is_int')) === count($value))
+                                || (is_string($value) && (($field === 'sort' && in_array($value, PublicInventory::sortNames(), true))
+                                    || (in_array($field, ['min_price', 'max_price'], true) && preg_match('~' . LkrPrice::DECIMAL . '~D', $value))))) {
+                                $public[$field] = $value;
+                            } else {
+                                $rows = $tool['data'];
+                                $matches = is_string($value) && is_array($rows) && array_is_list($rows)
+                                    && count(array_filter($rows, static fn ($row): bool => is_array($row)
+                                        && is_string($row[$field] ?? null) && strcasecmp($row[$field], $value) === 0)) > 0;
+                                $public[$field] = $matches ? $value : '[redacted]';
+                            }
+                        }
+                        return ['name' => $tool['name'], 'generated' => $public];
+                    }, $observations['tools']);
+                }
+            }
+            error_log('Gemini usage ' . $requestId . ' ' . json_encode($metrics));
+        }
+    }
+    echo json_encode(['requestId' => $requestId] + $reply, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+} catch (AssistantFailure $error) {
+    if (getenv('AI_GEMINI_DIAGNOSTICS') === '1' && getenv('AUTOMOBILE_LOCAL_API') === '1'
+        && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)
+        && $error->validationStage !== null) {
+        error_log('Assistant validation ' . $requestId . ' ' . json_encode([
+            'stage' => $error->validationStage, 'reason' => $error->validationReason,
+        ]));
+    }
+    if ($error->retryAfter !== null && $error->retryAfter > 0) {
+        header('Retry-After: ' . $error->retryAfter);
+    }
+    if ($error->safeCode !== 'conversation_rate_limited') {
+        error_log('Assistant request failed ' . $requestId . ' (' . $error->safeCode . ')');
+    }
+    assistantError($error->httpStatus, $error->safeCode, $error->getMessage());
 } catch (Throwable $error) {
     error_log('Assistant request failed ' . $requestId . ' (' . get_class($error) . ')');
     assistantError(503, 'assistant_unavailable', 'The vehicle assistant is temporarily unavailable.');

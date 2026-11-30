@@ -22,9 +22,19 @@ function assistantConfig(): array
         'model' => getenv('AI_MODEL') ?: null,
         'apiKey' => getenv('AI_API_KEY') ?: null,
         'timeout' => assistantInt('AI_REQUEST_TIMEOUT', 8, 1, 30),
+        'connectTimeout' => assistantInt('AI_CONNECT_TIMEOUT', 3, 1, 10),
+        'maxToolCalls' => assistantInt('AI_MAX_TOOL_CALLS', 6, 1, 6),
+        'maxToolRounds' => assistantInt('AI_MAX_TOOL_ROUNDS', 3, 0, 3),
+        'geminiApiKey' => getenv('GEMINI_API_KEY') ?: null,
+        'geminiSyntheticOnly' => getenv('AI_GEMINI_SYNTHETIC_ONLY') === '1',
+        'geminiDailyRequests' => assistantInt('AI_GEMINI_DAILY_REQUESTS', 0, 0, 1000),
+        'geminiRequestsPerMinute' => assistantInt('AI_GEMINI_REQUESTS_PER_MINUTE', 5, 1, 60),
+        'geminiCaFile' => getenv('AI_GEMINI_CA_FILE') ?: null,
         'maxInputLength' => assistantInt('AI_MAX_INPUT_LENGTH', 1000, 1, 2000),
         'maxConversationTurns' => assistantInt('AI_MAX_CONVERSATION_TURNS', 6, 1, 20),
         'maxToolResults' => assistantInt('AI_MAX_TOOL_RESULTS', 5, 1, 25),
+        'maxOutputTokens' => assistantInt('AI_MAX_OUTPUT_TOKENS', 400, 100, 1200),
+        'sessionRequestsPerMinute' => assistantInt('AI_SESSION_REQUESTS_PER_MINUTE', 10, 1, 30),
     ];
 }
 
