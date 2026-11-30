@@ -1,0 +1,5 @@
+/.local-dev/
+/*.sql
+.env
+.env.*
+/backend/uploads/

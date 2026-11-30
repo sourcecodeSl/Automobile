@@ -9,13 +9,21 @@ if ($_SERVER['REQUEST_METHOD'] == 'OPTIONS') {
     exit(0);
 }
 
-$host = 'localhost';
-$db = 'automobile';
-$user = 'root';
-$pass = '';
-$charset = 'utf8mb4';
+$configPath = __DIR__ . '/../../.local-dev/db-password.txt';
+if (getenv('AUTOMOBILE_LOCAL_API') !== '1' || !is_readable($configPath)) {
+    http_response_code(503);
+    echo json_encode(["error" => "Local database configuration is required"]);
+    exit;
+}
 
-$dsn = "mysql:host=$host;dbname=$db;charset=$charset";
+$pass = trim(file_get_contents($configPath));
+if (!preg_match('/^[a-f0-9]{48}$/D', $pass)) {
+    http_response_code(503);
+    echo json_encode(["error" => "Local database configuration is invalid"]);
+    exit;
+}
+$user = 'automobile_local';
+$dsn = 'mysql:host=127.0.0.1;port=33317;dbname=automobile_local;charset=utf8mb4';
 $options = [
     PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
@@ -26,7 +34,7 @@ try {
     $pdo = new PDO($dsn, $user, $pass, $options);
 } catch (\PDOException $e) {
     http_response_code(500);
-    echo json_encode(["error" => "Database connection failed: " . $e->getMessage()]);
+    echo json_encode(["error" => "Local database connection failed"]);
     exit();
 }
 
