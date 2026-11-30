@@ -3,6 +3,14 @@ declare(strict_types=1);
 
 final class PublicInventory
 {
+    private const SORTS = [
+        'featured' => 'sort_order DESC, id DESC',
+        'price_asc' => 'assistant_public_vehicles.price ASC, id ASC',
+        'price_desc' => 'assistant_public_vehicles.price DESC, id ASC',
+        'year_desc' => 'year IS NULL, year DESC, id ASC',
+        'mileage_asc' => 'mileage IS NULL, mileage ASC, id ASC',
+    ];
+
     public function __construct(private PDO $db, private int $maxResults)
     {
         if ($maxResults < 1 || $maxResults > 25) {
@@ -12,16 +20,107 @@ final class PublicInventory
 
     public function available(int $limit): array
     {
-        if ($limit < 1 || $limit > $this->maxResults) {
+        return $this->search([], $limit, 'featured');
+    }
+
+    public function maxResults(): int
+    {
+        return $this->maxResults;
+    }
+
+    public static function sortNames(): array
+    {
+        return array_keys(self::SORTS);
+    }
+
+    public function search(array $filters, int $limit, string $sort): array
+    {
+        $bindings = [];
+        $conditions = [];
+        foreach (['make', 'model', 'fuel_type', 'transmission', 'color', 'vehicle_condition'] as $field) {
+            if (isset($filters[$field])) {
+                $conditions[] = "BINARY LOWER($field) = BINARY LOWER(?)";
+                $bindings[] = $filters[$field];
+            }
+        }
+        $ranges = [
+            'min_price' => 'price >= CAST(? AS DECIMAL(14,2))',
+            'max_price' => 'price <= CAST(? AS DECIMAL(14,2))',
+            'year' => 'year = ?', 'min_year' => 'year >= ?', 'max_year' => 'year <= ?',
+            'max_mileage' => 'mileage <= ?', 'engine_cc' => 'engine_cc = ?',
+        ];
+        foreach ($ranges as $key => $condition) {
+            if (isset($filters[$key])) {
+                $conditions[] = $condition;
+                $bindings[] = $filters[$key];
+            }
+        }
+        return $this->listings($conditions, $bindings, $limit, $sort);
+    }
+
+    public function details(array $ids): array
+    {
+        if ($ids === [] || count($ids) > 25) {
+            throw new InvalidArgumentException('Invalid listing ID count');
+        }
+        $marks = implode(', ', array_fill(0, count($ids), '?'));
+        return array_column($this->listings(["id IN ($marks)"], $ids, count($ids), 'featured', 25), null, 'id');
+    }
+
+    public function isAvailable(int $id): bool
+    {
+        $statement = $this->db->prepare('SELECT id FROM assistant_public_vehicles WHERE id = ?');
+        $statement->execute([$id]);
+        return $statement->fetchColumn() !== false;
+    }
+
+    public function distinct(string $field, ?string $make, int $limit): array
+    {
+        if (!in_array($field, ['make', 'model'], true) || $limit < 1 || $limit > $this->maxResults) {
+            throw new InvalidArgumentException('Invalid inventory enumeration');
+        }
+        $where = "$field IS NOT NULL AND TRIM($field) <> ''";
+        $bindings = [];
+        if ($make !== null) {
+            $where .= ' AND BINARY LOWER(make) = BINARY LOWER(?)';
+            $bindings[] = $make;
+        }
+        $statement = $this->query("SELECT MIN(BINARY $field) AS label FROM assistant_public_vehicles
+            WHERE $where GROUP BY BINARY LOWER($field) ORDER BY BINARY LOWER($field) ASC LIMIT ?", [...$bindings, $limit]);
+        return $statement->fetchAll(PDO::FETCH_COLUMN);
+    }
+
+    public function summary(?string $make): array
+    {
+        $where = $make === null ? '' : ' WHERE BINARY LOWER(make) = BINARY LOWER(?)';
+        $statement = $this->query('SELECT COUNT(*) AS total, CAST(MIN(price) AS CHAR) AS minimum,
+            CAST(MAX(price) AS CHAR) AS maximum FROM assistant_public_vehicles' . $where, $make === null ? [] : [$make]);
+        $row = $statement->fetch();
+        return ['count' => (int) $row['total'], 'min_price' => $row['minimum'], 'max_price' => $row['maximum'], 'currency' => 'LKR'];
+    }
+
+    private function query(string $sql, array $values): PDOStatement
+    {
+        $statement = $this->db->prepare($sql);
+        foreach (array_values($values) as $offset => $value) {
+            $statement->bindValue($offset + 1, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
+        }
+        $statement->execute();
+        return $statement;
+    }
+
+    private function listings(array $conditions, array $bindings, int $limit, string $sort, ?int $cap = null): array
+    {
+        if ($limit < 1 || $limit > ($cap ?? $this->maxResults) || !isset(self::SORTS[$sort])) {
             throw new InvalidArgumentException('Inventory limit out of range');
         }
-        $list = $this->db->prepare(
+        $where = $conditions === [] ? '' : ' WHERE ' . implode(' AND ', $conditions);
+        $list = $this->query(
             'SELECT id, title, make, model, year, mileage, fuel_type, transmission, engine_cc,
                     color, vehicle_condition, CAST(price AS CHAR) AS price, status, cover_key
-             FROM assistant_public_vehicles ORDER BY sort_order DESC, id DESC LIMIT :limit'
+             FROM assistant_public_vehicles' . $where . ' ORDER BY ' . self::SORTS[$sort] . ' LIMIT ?',
+            [...$bindings, $limit]
         );
-        $list->bindValue(':limit', $limit, PDO::PARAM_INT);
-        $list->execute();
         $gallery = $this->db->prepare(
             'SELECT id, image_key FROM assistant_public_images WHERE vehicle_id = ?
              ORDER BY sort_order ASC, id ASC LIMIT 6'
