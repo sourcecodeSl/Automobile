@@ -8,8 +8,10 @@ const { once } = require('node:events');
 const url = process.argv[2] || 'http://127.0.0.1:5175';
 const direct = process.argv[3] === '--direct';
 const day8 = direct && process.argv.includes('--day8');
+const day9 = direct && process.argv.includes('--day9-fixture');
 const budgetEndpoint = direct ? undefined : process.argv[3];
-if (direct && url !== 'http://127.0.0.1:5176') throw new Error('Direct mode requires the isolated local Vite profile.');
+if (direct && url !== 'http://127.0.0.1:5176'
+  && !(day9 && /^http:\/\/127\.0\.0\.1:[0-9]{4,5}$/.test(url))) throw new Error('Direct mode requires the isolated local Vite profile.');
 if (budgetEndpoint && !/^http:\/\/127\.0\.0\.1:[0-9]+\/backend\/api\/assistant\.php$/.test(budgetEndpoint)) {
   throw new Error('The budget endpoint must be the offline loopback PHP fixture.');
 }
@@ -119,15 +121,61 @@ async function main() {
     if (budgetEndpoint) await cdp('Fetch.enable', { patterns: [{ urlPattern: '*/backend/api/assistant.php' }] });
     await viewport(1440, 900);
     await cdp('Page.navigate', { url });
-    await until(() => evaluate(`!!document.querySelector('button[aria-label="Open vehicle assistant"]')`), 'public launcher', 30000);
+    await until(() => evaluate(`!!document.querySelector('button[aria-label="Open vehicle assistant"]')`), 'public launcher', day9 ? 45000 : 30000);
     await until(() => evaluate(`!!document.querySelector('nav a[href="#home"]')`), 'landing preloader completed');
     assert.equal(await evaluate("!!document.querySelector('.automart-chat-panel')"), false);
     await click('Open vehicle assistant');
     if (direct) {
       assert.ok(!(await text()).includes('Mock preview'));
       assert.equal(await evaluate("fetch('/backend/api/assistant.php', { method: 'HEAD' }).then(r => r.headers.get('X-Assistant-Test-Provider'))"),
-        'scripted', 'The loopback PHP router must confirm the offline provider before any POST');
+        day9 ? 'day9-fixture' : 'scripted', 'The loopback PHP router must confirm the offline provider before any POST');
       const card = () => evaluate("Array.from(document.querySelectorAll('.chat-turn:last-child article')).map(c => [c.querySelector('h3').textContent,c.querySelector('.chat-car-price').textContent,c.querySelector('a').hash])");
+      if (day9) {
+        const sql = spawnSync(path.join(out, 'php', 'php.exe'), ['-n', '-d', 'extension_dir=.local-dev/php/ext',
+          '-d', 'extension=pdo_mysql', '-r',
+          "require 'tests/assistant-day-9-fixture.php'; echo json_encode(day9FixturePdo()->query(\"SELECT id,title,CAST(price AS CHAR) AS price,mileage FROM assistant_public_vehicles WHERE price < 10000000.00 ORDER BY mileage IS NULL,mileage,id\")->fetchAll(), JSON_THROW_ON_ERROR);",
+        ], { encoding: 'utf8' });
+        assert.equal(sql.status, 0, 'Synthetic multi-car SQL oracle');
+        const winners = JSON.parse(sql.stdout);
+        const expected = winners.map(row => [row.title, 'LKR ' + row.price.replace(/\B(?=(\d{3})+\.)/g, ','), '#vehicle-' + row.id]);
+        const start = Date.now();
+        await send('Recommend a vehicle under LKR 10 million, lower mileage', expected[0][1]);
+        const observed = Date.now() - start;
+        assert.deepEqual(await card(), expected.slice(0, 3));
+        assert.ok((await text()).includes('Lower mileage preference · ' + winners[0].mileage + ' km'));
+        await screenshot('day9-ranking-desktop');
+        const more = await evaluate(`(() => {
+          const button = document.querySelector('.chat-car-pagination button');
+          button.focus(); button.click(); return !!button;
+        })()`);
+        assert.ok(more);
+        await until(async () => (await card()).length === 6, 'more ranked cards');
+        assert.deepEqual(await card(), expected.slice(0, 6));
+        await until(() => evaluate("document.activeElement.hash === " + quoted(expected[3][2])), 'newly revealed card receives focus');
+        await viewport(390, 844, true);
+        const diff = Math.abs(winners[0].mileage - winners[1].mileage);
+        await send('Compare the first two', 'Mileage difference between #' + winners[0].id + ' and #' + winners[1].id + ': ' + diff + ' km.');
+        assert.deepEqual(await card(), expected.slice(0, 2));
+        await screenshot('day9-comparison-mobile');
+        await viewport(768, 1024);
+        await until(() => evaluate("document.querySelector('.chat-composer').getBoundingClientRect().bottom <= innerHeight"), 'tablet composer');
+        assert.equal(await evaluate(`import('/src/components/assistant/api.ts').then(async ({ phpChat, readReply }) => {
+          const original = window.fetch;
+          try {
+            try { readReply({ vehicles: Array.from({ length: 26 }, () => ({})) }); return false; }
+            catch (e) { if (e.message !== 'The assistant returned an unreadable reply.') return false; }
+            window.fetch = async (url, init) => {
+              if (init.redirect !== 'error') throw new Error('Redirect protection missing');
+              return new Response(JSON.stringify({ message: 'x'.repeat(131073) }));
+            };
+            try { await phpChat.send('Test response size', new AbortController().signal); return false; }
+            catch (e) { return e.message === 'The assistant returned an unreadable reply.'; }
+          } finally { window.fetch = original; }
+        })`), true, 'Assistant body and collection limits');
+        assert.equal(requests.filter(request => request.includes('generativelanguage.googleapis.com')).length, 0);
+        console.log('PASS: multi-car ranking, comparison, pagination, keyboard focus and exact MySQL prices; first reply observed in %d ms', observed);
+        return;
+      }
       const sql = spawnSync(path.join(out, 'php', 'php.exe'), ['-n', '-d', 'extension_dir=.local-dev/php/ext',
         '-d', 'extension=pdo_mysql', '-r',
         "require 'backend/assistant/config.php'; echo json_encode(assistantPdo()->query(\"SELECT id,title,CAST(price AS CHAR) AS price FROM assistant_public_vehicles WHERE id=7 AND BINARY title='Demo Toyota Aqua'\")->fetch(), JSON_THROW_ON_ERROR);",
@@ -364,12 +412,17 @@ async function main() {
       try { await pending; return false; } catch (error) { return error.name === 'AbortError'; }
     })`);
     assert.equal(cancelled, true);
-    await cdp('Page.navigate', { url: new URL('/admin', url).href });
-    await until(() => evaluate("location.pathname === '/admin' && !!document.querySelector('input[type=password]')"), 'admin login');
+    await cdp('Page.navigate', { url: new URL('/login', url).href });
+    await until(() => evaluate("location.pathname === '/admin' && !!document.querySelector('input[type=password]')"), 'legacy login redirect');
+    await cdp('Page.navigate', { url: new URL('/admin/quotations', url).href });
+    const protectedLogin = () => evaluate("location.pathname === '/admin/quotations' && !!document.querySelector('input[type=password]')");
+    await until(protectedLogin, 'unauthenticated quotation route');
+    await cdp('Page.reload');
+    await until(protectedLogin, 'protected quotation route after refresh');
     assert.equal(await evaluate("!!document.querySelector('.automart-chat')"), false);
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, []);
-    console.log('PASS: Chromium chat interactions, Unicode, safety, mock isolation, public routes and seven responsive viewports');
+    console.log('PASS: Chromium chat interactions, Unicode, mock isolation, seven responsive viewports, login redirect and protected route reload');
   } catch (error) {
     if (startupLog) console.error(startupLog);
     throw error;

@@ -33,7 +33,7 @@ final class PublicInventory
         return array_keys(self::SORTS);
     }
 
-    public function search(array $filters, int $limit, string $sort, ?string $preferredMake = null): array
+    public function search(array $filters, int $limit, string $sort, array $excluded = [], array $preferences = []): array
     {
         $bindings = [];
         $conditions = [];
@@ -55,7 +55,30 @@ final class PublicInventory
                 $bindings[] = $filters[$key];
             }
         }
-        return $this->listings($conditions, $bindings, $limit, $sort, preferredMake: $preferredMake);
+        $priority = [];
+        $priorityValues = [];
+        if (isset($excluded['before_year'])) {
+            $conditions[] = 'year >= ?';
+            $bindings[] = $excluded['before_year'];
+        }
+        foreach (['make', 'model', 'fuel_type', 'transmission', 'color'] as $field) {
+            foreach ($excluded[$field] ?? [] as $value) {
+                $conditions[] = "BINARY LOWER($field) <> BINARY LOWER(?)";
+                $bindings[] = $value;
+            }
+            if (isset($preferences[$field])) {
+                $priority[] = "CASE WHEN BINARY LOWER($field) = BINARY LOWER(?) THEN 1 ELSE 0 END";
+                $priorityValues[] = $preferences[$field];
+            }
+        }
+        foreach (['fuel_type', 'color'] as $field) {
+            if (isset($preferences["avoid_$field"])) {
+                $priority[] = "CASE WHEN BINARY LOWER($field) <> BINARY LOWER(?) THEN 1 ELSE 0 END";
+                $priorityValues[] = $preferences["avoid_$field"];
+            }
+        }
+        array_push($bindings, ...$priorityValues);
+        return $this->listings($conditions, $bindings, $limit, $sort, priority: $priority);
     }
 
     public function details(array $ids): array
@@ -116,16 +139,15 @@ final class PublicInventory
     }
 
     private function listings(array $conditions, array $bindings, int $limit, string $sort, ?int $cap = null,
-        ?string $preferredMake = null): array
+        array $priority = []): array
     {
         if ($limit < 1 || $limit > ($cap ?? $this->maxResults) || !isset(self::SORTS[$sort])) {
             throw new InvalidArgumentException('Inventory limit out of range');
         }
         $where = $conditions === [] ? '' : ' WHERE ' . implode(' AND ', $conditions);
         $order = self::SORTS[$sort];
-        if ($preferredMake !== null) {
-            $order = 'CASE WHEN BINARY LOWER(make) = BINARY LOWER(?) THEN 0 ELSE 1 END, ' . $order;
-            $bindings[] = $preferredMake;
+        if ($priority !== []) {
+            $order = '(' . implode(' + ', $priority) . ') DESC, ' . $order;
         }
         $list = $this->query(
             'SELECT id, title, make, model, year, mileage, fuel_type, transmission, engine_cc,

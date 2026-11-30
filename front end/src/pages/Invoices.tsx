@@ -69,7 +69,7 @@ export default function Invoices() {
   const [includeAttachmentsInView, setIncludeAttachmentsInView] = useState(true);
   const [leaseInvoiceOpen, setLeaseInvoiceOpen] = useState(false);
 
-  const { register, handleSubmit, reset, control, setValue, formState: { errors } } = useForm<FormData>({
+  const { register, handleSubmit, reset, control, setValue, formState: { errors } } = useForm<z.input<typeof schema>, unknown, FormData>({
     resolver: zodResolver(schema),
     defaultValues: { quotationId: '', ttAmount: 0, advanceAmount: 0, advanceDate: '', status: 'pending', isLcComplete: false, lcNumber: '', lcOpenType: '', sellingPrice: 0, vatPercent: DEFAULT_VAT_PERCENT, isTtComplete: false, etdDate: '', arrivalDate: '' },
   });

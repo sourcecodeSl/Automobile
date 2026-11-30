@@ -26,7 +26,7 @@ export const replySchema = z.object({
   clarificationRequired: z.boolean(),
   recommendations: z.array(z.object({
     id: z.number().int().positive().max(2147483647),
-    reasons: z.array(z.string().min(1).max(240)).min(1).max(3),
+    reasons: z.array(z.string().min(1).max(240)).min(1).max(6),
   })).max(25).optional(),
   handover: z.literal(true).optional(),
 });
@@ -45,6 +45,13 @@ export class ChatError extends Error {
 }
 
 export function readReply(data: unknown): Reply {
+  const response = data as Partial<Reply> | null | undefined;
+  const tooManyItems = (value: unknown, limit: number) => Array.isArray(value) && value.length > limit;
+  if (tooManyItems(response?.vehicles, 25) || tooManyItems(response?.recommendations, 25)
+    || (Array.isArray(response?.vehicles) && response.vehicles.some(car => tooManyItems(car?.galleryUrls, 6)))
+    || (Array.isArray(response?.recommendations) && response.recommendations.some(row => tooManyItems(row?.reasons, 6)))) {
+    throw new ChatError('The assistant returned an unreadable reply.');
+  }
   const parsed = replySchema.safeParse(data);
   if (!parsed.success) throw new ChatError('The assistant returned an unreadable reply.');
   return parsed.data;
@@ -61,7 +68,7 @@ async function request(payload: object, signal: AbortSignal): Promise<Response> 
   try {
     return await fetch('/backend/api/assistant.php', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin', cache: 'no-store', signal, body: JSON.stringify(payload),
+      credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal, body: JSON.stringify(payload),
     });
   } catch (error) {
     if (signal.aborted) throw error;
@@ -69,9 +76,33 @@ async function request(payload: object, signal: AbortSignal): Promise<Response> 
   }
 }
 
+async function readJson(response: Response): Promise<unknown> {
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let bytes = 0;
+  let text = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return JSON.parse(text + decoder.decode()) as unknown;
+      bytes += value.byteLength;
+      if (bytes > 128 * 1024) {
+        await reader.cancel();
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function checkResponse(response: Response) {
   if (response.ok) return;
-  const payload = await response.json().catch(() => null);
+  const payload = await readJson(response) as { error?: { code?: unknown } } | null;
   const code = payload?.error?.code;
   const retry = parseRetryAfter(response.headers.get('Retry-After'));
   if (response.status === 429 || code === 'provider_rate_limited') {
@@ -91,7 +122,7 @@ export const phpChat: ChatClient = {
     const response = await request({ message }, signal);
     await checkResponse(response);
     return {
-      reply: readReply(await response.json().catch(() => null)),
+      reply: readReply(await readJson(response)),
       expired: response.headers.get('X-Assistant-Session-Reset') === 'expired',
     };
   },

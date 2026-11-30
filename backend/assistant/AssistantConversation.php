@@ -45,6 +45,11 @@ final class AssistantConversation
             $state['awaitingBudgetUnit'] ?? false);
         $newSearch = AssistantTurn::startsNewSearch($message);
         $savedFilters = $newSearch ? [] : ($state['filters'] ?? []);
+        $excluded = $newSearch ? [] : ($state['excluded'] ?? []);
+        $relative = AssistantAdvice::relativeBudget($message, $savedFilters['max_price'] ?? null, $state['statedMax'] ?? null);
+        if ($relative !== null) {
+            $budget = $relative;
+        }
         $prices = ($budget['bounds'] ?? []) + array_diff_key(array_intersect_key($savedFilters, self::PRICE_FIELDS), $priceRemovals);
         $localKind = AssistantTurn::localKind($message);
         if ($localKind === null && (($budget['clarify'] ?? false)
@@ -69,6 +74,9 @@ final class AssistantConversation
             return AssistantReply::render($language, $localKind, [], $this->config['maxToolResults']);
         }
         $advice = AssistantAdvice::intent($budgetMessage);
+        if ($relative !== null) {
+            $advice = ['kind' => 'recommend', 'newBudget' => true];
+        }
         if ($advice === null && !$newSearch && ($state['awaitingAdviceBudget'] ?? false)
             && AssistantAdvice::budgetPhrase($budgetMessage)) {
             $advice = ['kind' => 'recommend', 'newBudget' => true];
@@ -83,7 +91,7 @@ final class AssistantConversation
                 $adviceLanguage = 'en';
             }
             return $this->advise($advice, $advice['language'] ?? $adviceLanguage ?? ($state['language'] ?? 'en'), $state,
-                array_diff_key($savedFilters, self::PRICE_FIELDS) + $prices, $budget, $previousUnit, $deadline);
+                array_diff_key($savedFilters, self::PRICE_FIELDS) + $prices, $budget, $previousUnit, $deadline, $excluded);
         }
         $contracts = $this->tools->contracts();
         $searchFields = array_diff_key($contracts['search_vehicles']['inputSchema']['properties'], ['limit' => true, 'sort' => true]);
@@ -131,7 +139,7 @@ final class AssistantConversation
                 $replacesListings = false;
                 foreach ($ids as $id) {
                     [$name, $arguments] = $approved[$id];
-                    $data = $this->query($name, $arguments, $deadline, $prices);
+                    $data = $this->query($name, $arguments, $deadline, $prices, $excluded);
                     $fresh[] = [$name, $data];
                     if (in_array($name, self::SEARCH_TOOLS, true)) {
                         $nextFilters = array_intersect_key($arguments, $searchFields);
@@ -163,6 +171,8 @@ final class AssistantConversation
                     'adviceSort' => $newSearch ? null : ($state['adviceSort'] ?? null),
                     'vehicleUse' => $newSearch ? null : ($state['vehicleUse'] ?? null),
                     'preferredMake' => $newSearch ? null : ($state['preferredMake'] ?? null),
+                    'soft' => $newSearch ? [] : ($state['soft'] ?? []),
+                    'excluded' => $excluded,
                     'awaitingAdviceBudget' => false,
                     'statedMax' => $statedMax,
                 ];
@@ -260,7 +270,7 @@ final class AssistantConversation
                 ksort($keyArgs);
                 $key = $name . json_encode($keyArgs, JSON_THROW_ON_ERROR);
                 $cached = array_key_exists($key, $turnResults);
-                $data = $cached ? $turnResults[$key]['data'] : $this->query($name, $args, $deadline, $prices);
+                $data = $cached ? $turnResults[$key]['data'] : $this->query($name, $args, $deadline, $prices, $excluded);
                 if ($cached) {
                     $args = $turnResults[$key]['arguments'];
                 }
@@ -279,7 +289,7 @@ final class AssistantConversation
                         }
                         if ($corrected !== $args) {
                             $args = $corrected;
-                            $data = $this->query($name, $args, $deadline);
+                            $data = $this->query($name, $args, $deadline, excluded: $excluded);
                         }
                     }
                     $filters = array_diff_key(array_intersect_key($args, $searchFields), self::PRICE_FIELDS);
@@ -300,13 +310,26 @@ final class AssistantConversation
     }
 
     private function advise(array $advice, string $language, array &$state, array $filters, array $budget,
-        ?string $previousUnit, int $deadline): array
+        ?string $previousUnit, int $deadline, array $excluded): array
     {
         $kind = $advice['kind'];
         $limit = $this->config['maxToolResults'];
         $results = [];
         $sort = null;
         $preferredMake = $advice['preferredMake'] ?? $state['preferredMake'] ?? null;
+        $soft = array_filter(array_replace($state['soft'] ?? [], $advice['soft'] ?? []), static fn ($value) => $value !== null);
+        foreach ($advice['exclude'] ?? [] as $field => $value) {
+            $excluded[$field] = array_values(array_unique([...($excluded[$field] ?? []), $value]));
+            if (count($excluded[$field]) > 3) {
+                $kind = 'unsupported_exclusion';
+            }
+        }
+        foreach ($advice['allow'] ?? [] as $field => $value) {
+            $excluded[$field] = array_values(array_diff($excluded[$field] ?? [], [$value]));
+        }
+        if (isset($advice['minYear'])) {
+            $excluded['before_year'] = max($excluded['before_year'] ?? 1886, $advice['minYear']);
+        }
         if ($kind === 'discover') {
             $state['vehicleUse'] = $advice['use'];
             if (isset($filters['max_price'])) {
@@ -319,12 +342,13 @@ final class AssistantConversation
             $state['preferredMake'] = $preferredMake;
             if (($advice['newBudget'] ?? false) && !isset($budget['bounds']['max_price'])) {
                 $kind = 'clarify_budget';
-            } elseif (!isset($filters['max_price'])) {
+            } elseif (!isset($filters['max_price']) && !($advice['browse'] ?? false)) {
                 $kind = 'discover';
             } else {
                 $kind = 'inventory';
-                $results[] = ['search_vehicles', $this->query('search_vehicles', $filters + ['sort' => $sort], $deadline,
-                    preferredMake: $preferredMake)];
+                $preferences = $soft + ($preferredMake === null ? [] : ['make' => $preferredMake]);
+                $results[] = ['search_vehicles', $this->query('search_vehicles',
+                    $filters + ['sort' => $sort], $deadline, excluded: $excluded, preferences: $preferences)];
             }
         } elseif ($kind === 'reference') {
             $ids = [];
@@ -338,22 +362,29 @@ final class AssistantConversation
             if ($kind === 'inventory') {
                 [$tool, $args] = count($ids) === 1
                     ? ['get_vehicle_details', ['id' => $ids[0]]] : ['compare_vehicles', ['ids' => $ids]];
-                $results[] = [$tool, $this->query($tool, $args, $deadline, array_intersect_key($filters, self::PRICE_FIELDS))];
+                $results[] = [$tool, $this->query($tool, $args, $deadline, array_intersect_key($filters, self::PRICE_FIELDS), $excluded)];
             }
         }
-        $reply = in_array($kind, ['discover', 'guidance', 'handover'], true)
+        $reply = in_array($kind, ['discover', 'guidance', 'handover', 'unsupported_exclusion'], true)
             ? ['message' => AssistantAdvice::copy($language, $kind), 'language' => $language, 'vehicles' => [],
-                'clarificationRequired' => $kind === 'discover']
+                'clarificationRequired' => in_array($kind, ['discover', 'unsupported_exclusion'], true)]
             : AssistantReply::render($language, $kind, $results, $limit, [], true);
         if ($kind === 'inventory' && $sort !== null) {
             $statedMax = $budget['statedMax'] ?? (!isset($budget['bounds']['max_price'])
-                && ($state['filters']['max_price'] ?? null) === $filters['max_price'] ? ($state['statedMax'] ?? null) : null);
+                && ($state['filters']['max_price'] ?? null) === ($filters['max_price'] ?? null) ? ($state['statedMax'] ?? null) : null);
             $reply['recommendations'] = [];
             foreach ($reply['vehicles'] as $car) {
                 $field = match ($sort) { 'year_desc' => 'year', 'mileage_asc' => 'mileage', default => 'price' };
                 $reasons = [];
                 if ($preferredMake !== null && strcasecmp($car['make'] ?? '', $preferredMake) === 0) {
                     $reasons[] = AssistantAdvice::copy($language, 'make') . ' · ' . $car['make'];
+                }
+                foreach ($soft as $softField => $value) {
+                    $avoid = str_starts_with($softField, 'avoid_');
+                    $actual = $car[$avoid ? substr($softField, 6) : $softField] ?? null;
+                    if ($actual !== null && (strcasecmp($actual, $value) === 0) !== $avoid) {
+                        $reasons[] = AssistantAdvice::copy($language, 'preference') . ' · ' . $actual;
+                    }
                 }
                 if ($car[$field] !== null) {
                     $reasons[] = AssistantAdvice::copy($language, $sort) . ' · ' . match ($field) {
@@ -375,6 +406,8 @@ final class AssistantConversation
                 $reply['message'] .= ' ' . AssistantAdvice::copy($language, 'empty');
             }
             $state['filters'] = $filters;
+            $state['soft'] = $soft;
+            $state['excluded'] = array_filter($excluded);
             $state['statedMax'] = $statedMax;
             $state['listingIds'] = array_column($reply['vehicles'], 'id');
         }
@@ -403,16 +436,17 @@ final class AssistantConversation
         return $reply;
     }
 
-    private function query(string $name, array $arguments, int $deadline, array $prices = [], ?string $preferredMake = null): mixed
+    private function query(string $name, array $arguments, int $deadline, array $prices = [], array $excluded = [],
+        array $preferences = []): mixed
     {
         self::remaining($deadline);
-        $result = $this->tools->execute($name, $arguments, $preferredMake);
+        $result = $this->tools->execute($name, $arguments, $excluded, $preferences);
         self::remaining($deadline);
         if (isset($result['error'])) {
             throw new AssistantFailure($result['error']['code'] === 'inventory_unavailable' ? 'inventory_unavailable' : 'invalid_tool_call');
         }
         $data = $result['data'];
-        if ($prices !== []) {
+        if ($prices !== [] || $excluded !== []) {
             $cards = match ($name) {
                 'get_vehicle_details' => [$data],
                 'compare_vehicles' => array_column($data['listings'], 'vehicle'),
@@ -421,6 +455,18 @@ final class AssistantConversation
             foreach ($cards as $card) {
                 if ($card === null) {
                     continue;
+                }
+                foreach ($excluded as $field => $values) {
+                    if ($field === 'before_year') {
+                        if ($card['year'] === null || $card['year'] < $values) {
+                            throw AssistantFailure::invalidResponse('inventory_arguments', 'listing_conflicts_with_exclusion');
+                        }
+                        continue;
+                    }
+                    if ($values !== [] && ($card[$field] === null
+                        || in_array(strtolower($card[$field]), array_map('strtolower', $values), true))) {
+                        throw AssistantFailure::invalidResponse('inventory_arguments', 'listing_conflicts_with_exclusion');
+                    }
                 }
                 $price = LkrPrice::cents($card['price']);
                 if ((isset($prices['min_price']) && $price < LkrPrice::cents($prices['min_price']))

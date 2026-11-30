@@ -26,7 +26,7 @@ export default function VehicleModels() {
   const [toDelete, setToDelete] = useState<VehicleModel | null>(null);
   const [query, setQuery] = useState('');
 
-  const { register, handleSubmit, reset, formState: { errors } } = useForm<FormData>({ resolver: zodResolver(schema) });
+  const { register, handleSubmit, reset, formState: { errors } } = useForm<z.input<typeof schema>, unknown, FormData>({ resolver: zodResolver(schema) });
 
   const openAdd = () => {
     setEditing(null);

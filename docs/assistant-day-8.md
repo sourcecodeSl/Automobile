@@ -46,7 +46,7 @@ Set-Location -LiteralPath '.\front end'
 $env:AUTOMOBILE_LOCAL_API = '1'
 $env:AUTOMOBILE_LOCAL_API_PORT = '8188'
 Remove-Item Env:VITE_ASSISTANT_MOCK -ErrorAction SilentlyContinue
-npm.cmd run dev -- --host 127.0.0.1 --port 5176 --strictPort
+npm.cmd run dev -- --host 127.0.0.1 --port 5176 --strictPort --bypass-lock
 ```
 
 ```powershell

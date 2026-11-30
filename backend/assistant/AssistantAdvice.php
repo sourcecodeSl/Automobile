@@ -6,6 +6,55 @@ final class AssistantAdvice
     public static function intent(string $message): ?array
     {
         $message = trim($message, " \t\r\n.?!");
+        $values = [
+            'fuel_type' => ['electric', 'diesel', 'petrol', 'hybrid', 'විදුලි'],
+            'color' => ['white', 'black', 'red', 'silver', 'blue', 'සුදු', 'කළු', 'රතු'],
+            'transmission' => ['manual', 'automatic'],
+            'make' => ['toyota', 'honda', 'nissan', 'suzuki'],
+            'model' => ['leaf', 'nissan leaf'],
+        ];
+        $text = strtolower($message);
+        if (preg_match('/^petrol is fine, but (hybrid|diesel|electric) is better$/D', $text, $match)) {
+            return ['kind' => 'recommend', 'soft' => ['fuel_type' => ucfirst($match[1]), 'avoid_fuel_type' => null], 'browse' => true];
+        }
+        if (preg_match('/^(electric|diesel|petrol|hybrid|white|black|red|silver|blue)(?: vehicles)? (?:is|are) not my first choice$/D', $text, $match)) {
+            $field = in_array($match[1], $values['fuel_type'], true) ? 'fuel_type' : 'color';
+            return ['kind' => 'recommend', 'soft' => [$field => null, "avoid_$field" => ucfirst($match[1])], 'browse' => true];
+        }
+        if (preg_match('/^(?:no|exclude|skip|anything except|show everything except|i do not want|i don.t want) (.+?)(?: (?:cars|vehicles))?$|^(.+?) (?:epa|එපා)(?: (?:cars|වාහන))?$/uD', $text, $match)) {
+            $value = $match[1] ?: $match[2];
+            foreach ($values as $field => $allowed) {
+                if (in_array($value, $allowed, true)) {
+                    return ['kind' => 'recommend', 'exclude' => [$field => self::canonical($value)], 'browse' => true,
+                        'language' => self::adviceLanguage($text)];
+                }
+            }
+            if (preg_match('/^(?:vehicles|cars) older than (19[0-9]{2}|20[0-9]{2})$/D', $value, $year)) {
+                return ['kind' => 'recommend', 'minYear' => (int) $year[1], 'browse' => true];
+            }
+            if (preg_match('/^(?:no (?:more|less) than|no budget)/', $text) !== 1) {
+                return ['kind' => 'unsupported_exclusion'];
+            }
+        }
+        if (preg_match('/^i (?:don.t|do not) mind (.+?)(?: (?:cars|vehicles))? anymore$/D', $text, $match)) {
+            foreach ($values as $field => $allowed) {
+                if (in_array($match[1], $allowed, true)) {
+                    return ['kind' => 'recommend', 'allow' => [$field => self::canonical($match[1])], 'browse' => true];
+                }
+            }
+        }
+        if (preg_match('/^(?:forget the colou?r preference|any colou?r is fine)$/D', $text)) {
+            return ['kind' => 'recommend', 'soft' => ['color' => null, 'avoid_color' => null], 'browse' => true];
+        }
+        if (preg_match('/^(?:(?:i )?prefer (.+?)(?: vehicles)?|(.+?) (?:would be nice|is better|(?:colou?r )?ekak nam hodai|පාට වාහනයක් තිබුණොත් හොඳයි|වාහනයක් තිබුණොත් හොඳයි))$/uD', $text, $match)) {
+            $value = $match[1] ?: $match[2];
+            foreach (['fuel_type', 'color', 'transmission'] as $field) {
+                if (in_array($value, $values[$field], true)) {
+                    return ['kind' => 'recommend', 'soft' => [$field => self::canonical($value), "avoid_$field" => null], 'browse' => true,
+                        'language' => self::adviceLanguage($text)];
+                }
+            }
+        }
         if (preg_match('/^prefer\s+(lower mileage|newer vehicles|lower price)$/iD', $message, $soft)) {
             return self::intent('Recommend options, ' . $soft[1]);
         }
@@ -68,6 +117,41 @@ final class AssistantAdvice
         return preg_match('/^(?:under|below|up to|at most|(?:my )?budget(?: is)?)\s*(?:LKR\s*)?[0-9,.]+\s*(?:lakhs?|millions?|m|lakh|laksha)?$/iD', trim($message, " \t\r\n.?!")) === 1;
     }
 
+    private static function canonical(string $value): string
+    {
+        return match ($value) {
+            'විදුලි' => 'Electric', 'සුදු' => 'White', 'කළු' => 'Black', 'රතු' => 'Red', 'nissan leaf' => 'Leaf',
+            default => ucfirst($value),
+        };
+    }
+
+    private static function adviceLanguage(string $text): string
+    {
+        if (preg_match('/\p{Sinhala}/u', $text)) {
+            return preg_match('/[a-z]/i', $text) ? 'mixed' : 'si';
+        }
+        return preg_match('/\b(?:epa|ekak|hodai)\b/i', $text) ? 'singlish' : 'en';
+    }
+
+    public static function relativeBudget(string $text, ?string $effective, ?string $stated): ?array
+    {
+        if ($effective === null || $stated === null
+            || !preg_match('/^(increase|raise|reduce|lower) (?:my |the )?budget by ((?:LKR\s*)?[0-9][0-9,.]*\s*(?:million(?: rupees)?|lakhs?|rupees)?)[.!?]?$/iD',
+                trim($text), $match)) {
+            return null;
+        }
+        try {
+            $amount = preg_replace('/(million) rupees$/i', '$1', $match[2]);
+            $delta = LkrPrice::cents(LkrPrice::normalize($amount));
+            $before = LkrPrice::cents($stated);
+            $adjusted = $before + (in_array(strtolower($match[1]), ['reduce', 'lower'], true) ? -$delta : $delta);
+            return ['bounds' => ['max_price' => LkrPrice::format($adjusted - ($before - LkrPrice::cents($effective)))],
+                'statedMax' => LkrPrice::format($adjusted)];
+        } catch (InvalidArgumentException) {
+            return null;
+        }
+    }
+
     public static function hardFilterText(string $message): string
     {
         // Strip only isolated, explicitly optional clauses. Keep clauses with mandatory language intact.
@@ -83,6 +167,11 @@ final class AssistantAdvice
     public static function copy(string $language, string $kind): string
     {
         $copy = match ($kind) {
+            'unsupported_exclusion' => ['Which make, model, fuel type, colour, transmission or manufacturing year should I exclude?',
+                'ඉවත් කළ යුතු නිෂ්පාදකයා, මාදිලිය, ඉන්ධන වර්ගය, වර්ණය, ගියර් වර්ගය හෝ නිෂ්පාදන වසර කියන්න.',
+                'Exclude karanna one make, model, fuel, colour, transmission hari year eka kiyanna.',
+                'Exclude කරන්න ඕන make, model, fuel type, colour, transmission හෝ නිෂ්පාදන වසර කියන්න.'],
+            'preference' => ['Matches your preference', 'ඔබේ කැමැත්තට ගැළපේ', 'Oyage preference ekata match wenawa', 'ඔබේ preference එකට ගැළපේ'],
             'discover' => ['What is your maximum budget? Include LKR, lakhs or millions. You can also tell me which features matter most.',
                 'ඔබේ උපරිම වියදම් සීමාව කීයද? රුපියල්, ලක්ෂ හෝ මිලියන සඳහන් කරන්න. ඔබට වැදගත් පහසුකම්ත් කියන්න.',
                 'Maximum budget eka keeyada? LKR, laksha hari million hari kiyanna. Wedagath features th kiyanna.',

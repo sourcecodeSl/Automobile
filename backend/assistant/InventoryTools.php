@@ -108,7 +108,7 @@ final class InventoryTools
         return count($matches) === 1 && strtolower($matches[0]) !== $original ? $matches[0] : null;
     }
 
-    public function execute(string $name, array $arguments, ?string $preferredMake = null): array
+    public function execute(string $name, array $arguments, array $excluded = [], array $preferences = []): array
     {
         $tool = $this->tools[$name] ?? null;
         if ($tool === null) {
@@ -123,10 +123,29 @@ final class InventoryTools
                 $value = self::validate($value, $schema['properties'][$key]);
             }
             unset($value);
-            if ($preferredMake !== null && $name === 'search_vehicles') {
+            if (($excluded !== [] || $preferences !== []) && in_array($name, ['search_vehicles', 'get_lowest_priced_vehicles'], true)) {
+                $allowed = array_flip(['make', 'model', 'fuel_type', 'transmission', 'color']);
+                $negativeSoft = ['avoid_fuel_type' => 'fuel_type', 'avoid_color' => 'color'];
+                if (array_diff_key($preferences, $allowed + $negativeSoft) || array_diff_key($excluded, $allowed + ['before_year' => true])) {
+                    throw new InvalidArgumentException();
+                }
+                foreach ($excluded as $field => $values) {
+                    if ($field === 'before_year') {
+                        $excluded[$field] = self::validate($values, self::integer(1886, 2100));
+                        continue;
+                    }
+                    if (!is_array($values) || !array_is_list($values) || count($values) > 3) {
+                        throw new InvalidArgumentException();
+                    }
+                    $excluded[$field] = array_map(fn ($value) => self::validate($value, $schema['properties'][$field]), $values);
+                }
+                foreach ($preferences as $field => $value) {
+                    $preferences[$field] = self::validate($value, $schema['properties'][$negativeSoft[$field] ?? $field]);
+                }
                 $this->checkRanges($arguments);
                 return ['data' => $this->inventory->search($arguments, $arguments['limit'] ?? $this->inventory->maxResults(),
-                    $arguments['sort'] ?? 'featured', self::validate($preferredMake, $schema['properties']['make']))];
+                    $name === 'get_lowest_priced_vehicles' ? 'price_asc' : ($arguments['sort'] ?? 'featured'),
+                    $excluded, $preferences)];
             }
             return ['data' => $tool['handler']($arguments)];
         } catch (InvalidArgumentException) {

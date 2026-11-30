@@ -73,7 +73,7 @@ export default function Quotations() {
   const location = useLocation();
   const prefill = location.state?.prefill;
 
-  const { register, handleSubmit, reset, control, setValue, formState: { errors } } = useForm<FormData>({ resolver: zodResolver(schema) });
+  const { register, handleSubmit, reset, control, setValue, formState: { errors } } = useForm<z.input<typeof schema>, unknown, FormData>({ resolver: zodResolver(schema) });
   const selectedMake = useWatch({ control, name: 'makeModelId' });
   const selectedVehicleId = useWatch({ control, name: 'vehicleModelId' });
 
@@ -82,9 +82,9 @@ export default function Quotations() {
 
   // JPY amounts × exchange rate → LKR (live)
   const watchedRate = Number(useWatch({ control, name: 'exchangeRate' })) || 0;
-  const watchedCifJpy = useWatch({ control, name: 'cifValueJpy' }) || 0;
-  const watchedLcJpy = useWatch({ control, name: 'lcAmountJpy' }) || 0;
-  const watchedTtJpy = useWatch({ control, name: 'ttAmountJpy' }) || 0;
+  const watchedCifJpy = Number(useWatch({ control, name: 'cifValueJpy' })) || 0;
+  const watchedLcJpy = Number(useWatch({ control, name: 'lcAmountJpy' })) || 0;
+  const watchedTtJpy = Number(useWatch({ control, name: 'ttAmountJpy' })) || 0;
   const currencies = {
     cifCurrency: useWatch({ control, name: 'cifCurrency' }) || 'JPY',
     lcCurrency: useWatch({ control, name: 'lcCurrency' }) || 'JPY',

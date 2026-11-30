@@ -109,7 +109,7 @@ try {
         $_SESSION['assistantRequests'] = $requests;
         AssistantConversation::remaining($deadline);
         $conversation = new AssistantConversation(
-            $assistantProvider, new InventoryTools(new PublicInventory(assistantPdo(), $config['maxToolResults'])), $config
+            $assistantProvider, new InventoryTools(new PublicInventory($assistantFixturePdo ?? assistantPdo(), $config['maxToolResults'])), $config
         );
         $state = $_SESSION['assistantState'] ?? [];
         $reply = $conversation->reply($input->message, $state, $deadline);

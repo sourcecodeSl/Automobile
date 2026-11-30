@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import path from 'path';
+import { fileURLToPath } from 'node:url';
 
 const localApiPort = process.env.AUTOMOBILE_LOCAL_API_PORT ?? '8187';
 if (!/^[0-9]{4,5}$/.test(localApiPort) || Number(localApiPort) < 1024 || Number(localApiPort) > 65535) {
@@ -10,7 +10,7 @@ if (!/^[0-9]{4,5}$/.test(localApiPort) || Number(localApiPort) < 1024 || Number(
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    alias: { '@': path.resolve(__dirname, './src') },
+    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
   server: {
     fs: {

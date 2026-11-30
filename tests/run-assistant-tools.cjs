@@ -71,6 +71,27 @@ try {
     runPhp('baseline', 'tests/assistant-day-8.php')
     return
   }
+  if (process.argv.includes('--day9')) {
+    const extras = [
+      { ...rows[0], id: 201, title: 'Synthetic Diesel Fixture', make: 'Toyota', model: 'Hiace',
+        year: 2019, mileage: 61000, fuel_type: 'Diesel', transmission: 'Manual', price: '8000000.00' },
+      { ...rows[0], id: 202, title: 'Synthetic Unknown Fuel Fixture', make: 'Toyota', model: 'Unknown',
+        year: null, mileage: null, fuel_type: null, color: null, price: '8100000.00' },
+    ].map(row => [...fields.map(field => literal(row[field])), literal('backend/uploads/sale_vehicles/synthetic.png')].join(','))
+    mysql(`INSERT INTO ${database}.sale_vehicles (${fields.join(',')},cover_path) VALUES (${extras.join('),(')});`)
+    console.log('Day 9 isolated fixture query plan:', mysql(`EXPLAIN SELECT id FROM ${database}.assistant_public_vehicles
+      WHERE price < 10000000.00 AND fuel_type <> 'Electric' ORDER BY mileage IS NULL, mileage, id LIMIT 25;`))
+    runPhp('baseline', 'tests/assistant-day-9.php')
+    if (process.argv.includes('--browser')) {
+      const browser = spawnSync(process.execPath, ['tests/assistant-day-9-browser.cjs'], { cwd: root, stdio: 'inherit',
+        env: { ...process.env, AUTOMOBILE_TEST_DB: database, AUTOMOBILE_TEST_PASSWORD: password } })
+      if (browser.status !== 0) throw new Error('Day 9 browser fixture failed')
+    }
+    mysql(`UPDATE ${database}.sale_vehicles SET status='reserved' WHERE id=102;
+      UPDATE ${database}.sale_vehicles SET price=11000000.00 WHERE id=107;`)
+    runPhp('day9_freshness', 'tests/assistant-day-9.php')
+    return
+  }
   if (process.argv.includes('--budget-audit') || process.argv.includes('--budget-protection')) {
     runPhp(process.argv.includes('--budget-protection') ? 'budget-protection' : 'budget-audit', 'tests/assistant-budget-audit.php')
     return
