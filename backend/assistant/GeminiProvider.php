@@ -269,7 +269,13 @@ final class GeminiProvider implements AssistantProvider
                         }
                     }
                 }
-                throw new AssistantFailure($code, $response['retryAfter'] ?? null);
+                $category = match ($code) {
+                    'provider_authentication' => 'authentication',
+                    'provider_rate_limited' => 'rate_limit',
+                    default => 'upstream_http',
+                };
+                throw new AssistantFailure($code, $response['retryAfter'] ?? null,
+                    diagnostic: ['category' => $category, 'upstreamStatus' => $status]);
             }
             try {
                 $data = json_decode($response['body'], false, 64, JSON_THROW_ON_ERROR);
@@ -306,8 +312,13 @@ final class GeminiProvider implements AssistantProvider
             if ($reason !== 'STOP') {
                 throw AssistantFailure::invalidResponse($stage, $reason === 'MAX_TOKENS' ? 'truncated_at_token_limit' : 'invalid_finish_reason');
             }
-            if (!$content instanceof stdClass || ($content->role ?? null) !== 'model'
-                || !is_array($content->parts ?? null) || $content->parts === []
+            if (!$content instanceof stdClass) {
+                throw AssistantFailure::invalidResponse($stage, 'missing_content');
+            }
+            if (($content->role ?? null) !== 'model') {
+                throw AssistantFailure::invalidResponse($stage, 'invalid_content_role');
+            }
+            if (!is_array($content->parts ?? null) || $content->parts === []
                 || count(array_filter($content->parts, static fn ($part) => $part instanceof stdClass)) !== count($content->parts)) {
                 throw AssistantFailure::invalidResponse($stage, 'invalid_content_parts');
             }

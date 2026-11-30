@@ -74,9 +74,10 @@ final class PublicInventory
         return $statement->fetchColumn() !== false;
     }
 
-    public function distinct(string $field, ?string $make, int $limit): array
+    public function distinct(string $field, ?string $make, int $limit, array $candidates = []): array
     {
-        if (!in_array($field, ['make', 'model'], true) || $limit < 1 || $limit > $this->maxResults) {
+        $cap = $candidates === [] ? $this->maxResults : 2;
+        if (!in_array($field, ['make', 'model'], true) || $limit < 1 || $limit > $cap || count($candidates) > 80) {
             throw new InvalidArgumentException('Invalid inventory enumeration');
         }
         $where = "$field IS NOT NULL AND TRIM($field) <> ''";
@@ -84,6 +85,11 @@ final class PublicInventory
         if ($make !== null) {
             $where .= ' AND BINARY LOWER(make) = BINARY LOWER(?)';
             $bindings[] = $make;
+        }
+        if ($candidates !== []) {
+            $placeholders = implode(', ', array_fill(0, count($candidates), '?'));
+            $where .= " AND BINARY LOWER($field) IN ($placeholders)";
+            array_push($bindings, ...$candidates);
         }
         $statement = $this->query("SELECT MIN(BINARY $field) AS label FROM assistant_public_vehicles
             WHERE $where GROUP BY BINARY LOWER($field) ORDER BY BINARY LOWER($field) ASC LIMIT ?", [...$bindings, $limit]);

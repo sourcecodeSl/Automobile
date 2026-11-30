@@ -34,7 +34,8 @@ final class AssistantFailure extends RuntimeException
     public readonly string $safeCode;
 
     public function __construct(string $safeCode, public readonly ?int $retryAfter = null,
-        public readonly ?string $validationStage = null, public readonly ?string $validationReason = null)
+        public readonly ?string $validationStage = null, public readonly ?string $validationReason = null,
+        public readonly array $diagnostic = [])
     {
         $this->safeCode = isset(self::ERRORS[$safeCode]) ? $safeCode : 'provider_unavailable';
         [$this->httpStatus, $message] = self::ERRORS[$this->safeCode];

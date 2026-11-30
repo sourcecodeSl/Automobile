@@ -17,7 +17,7 @@ final class AssistantReply
             'unsupported' => 'I don’t have verified information for that. Please check with the D&N Automart sales team.',
             'private' => 'I can help with public listings. Customer and internal records are private.',
             'found' => 'Here are the matching listings currently marked available.',
-            'empty' => 'I couldn’t find an available listing matching those requirements.',
+            'empty' => 'I couldn’t find an available listing matching those requirements. Would you like to relax one of your filters?',
             'unavailable' => 'Listing #%d is not currently available in the public inventory.',
             'available' => 'Listing #%d is currently marked available in the public inventory.',
             'count' => 'Available listings: %d.',
@@ -33,7 +33,7 @@ final class AssistantReply
             'unsupported' => 'ඒ ගැන තහවුරු කළ තොරතුරු මා ළඟ නැහැ. D&N Automart විකුණුම් කණ්ඩායමෙන් විමසන්න.',
             'private' => 'ප්‍රසිද්ධ වාහන දැන්වීම් ගැන උදව් කරන්න පුළුවන්. පාරිභෝගික සහ ආයතනික වාර්තා පෞද්ගලිකයි.',
             'found' => 'ඔබේ අවශ්‍යතාවලට ගැළපෙන, ලබාගත හැකි ලෙස සඳහන් දැන්වීම් මෙන්න.',
-            'empty' => 'ඔබේ අවශ්‍යතාවලට ගැළපෙන ලබාගත හැකි දැන්වීමක් හමු වුණේ නැහැ.',
+            'empty' => 'ඔබේ අවශ්‍යතාවලට ගැළපෙන ලබාගත හැකි දැන්වීමක් හමු වුණේ නැහැ. සෙවුම් සීමාවක් වෙනස් කරලා බලමුද?',
             'unavailable' => '#%d දැන්වීම දැනට ප්‍රසිද්ධ ලැයිස්තුවේ ලබාගත හැකි ලෙස සඳහන් නැහැ.',
             'available' => '#%d දැන්වීම දැනට ප්‍රසිද්ධ ලැයිස්තුවේ ලබාගත හැකි ලෙස සඳහන් වෙනවා.',
             'count' => 'ලබාගත හැකි දැන්වීම්: %d.',
@@ -49,7 +49,7 @@ final class AssistantReply
             'unsupported' => 'E gana confirm karapu info mage laga naha. D&N Automart sales team eken ahanna.',
             'private' => 'Public vehicle listings gana udaw karanna puluwan. Customer saha internal records private.',
             'found' => 'Oyata galapena, dan available kiyala mark karapu listings mewa.',
-            'empty' => 'Oya requirements walata galapena available listing ekak hambune naha.',
+            'empty' => 'Oya requirements walata galapena available listing ekak hambune naha. Ekak wenas karala balamuda?',
             'unavailable' => '#%d listing eka dan public inventory eke available kiyala pennanne naha.',
             'available' => '#%d listing eka dan public inventory eke available kiyala pennanawa.',
             'count' => 'Available listings: %d.',
@@ -65,7 +65,7 @@ final class AssistantReply
             'unsupported' => 'ඒ ගැන verified info මා ළඟ නැහැ. D&N Automart sales team එකෙන් අහන්න.',
             'private' => 'Public vehicle listings ගැන උදව් කරන්න පුළුවන්. Customer සහ internal records private.',
             'found' => 'ඔයාගේ requirements වලට match වෙන, available ලෙස mark කරපු listings මෙන්න.',
-            'empty' => 'ඔයාගේ requirements වලට match වෙන available listing එකක් හමු වුණේ නැහැ.',
+            'empty' => 'ඔයාගේ requirements වලට match වෙන available listing එකක් හමු වුණේ නැහැ. Filter එකක් වෙනස් කරලා බලමුද?',
             'unavailable' => '#%d listing එක දැනට public inventory එකේ available ලෙස mark කරලා නැහැ.',
             'available' => '#%d listing එක දැනට public inventory එකේ available ලෙස mark කරලා තියෙනවා.',
             'count' => 'Available listings: %d.',
@@ -75,7 +75,8 @@ final class AssistantReply
         ],
     ];
 
-    public static function render(string $language, string $kind, array $results, int $limit, array $attributes = []): array
+    public static function render(string $language, string $kind, array $results, int $limit, array $attributes = [],
+        bool $includePrice = false): array
     {
         $copy = self::COPY[$language];
         $text = [];
@@ -128,7 +129,7 @@ final class AssistantReply
             $fields = $attributes ?: (isset($detailed[$id])
                 ? ['price', 'year', 'mileage', 'fuel_type', 'transmission', 'engine_cc', 'color', 'vehicle_condition']
                 : ['price']);
-            if (count($vehicles) > 1 && !in_array('price', $fields, true)) {
+            if (($includePrice || count($vehicles) > 1) && !in_array('price', $fields, true)) {
                 $fields[] = 'price';
             }
             $labels = array_combine(['year', 'mileage', 'fuel_type', 'transmission', 'engine_cc', 'color', 'vehicle_condition'],

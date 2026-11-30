@@ -19,12 +19,12 @@ final class LkrPrice
             return self::scaled(($match[1] ?? '') !== '' ? $match[1] : $match[2], 2);
         }
         $units = [
-            7 => 'lakhs?|laks?|lakshas?|ලක්ෂ',
+            7 => 'lakhs?|laks?|lakshas?|[ලl]ක්ෂ',
             8 => 'millions?|m|මිලියන',
             9 => 'crores?|koti|කෝටි',
         ];
         $wordAmounts = [
-            'ලක්ෂ සියයක්' => '10000000.00', 'laksha siyak' => '10000000.00',
+            'ලක්ෂ සියයක්' => '10000000.00', 'ලක්ෂ සියය' => '10000000.00', 'laksha siyak' => '10000000.00',
             'කෝටියක්' => '10000000.00', 'one crore' => '10000000.00',
             'කෝටි එකහමාරක්' => '15000000.00',
         ];

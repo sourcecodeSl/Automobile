@@ -1,6 +1,28 @@
 <?php
 declare(strict_types=1);
 
+function evaluationCases(string $dataset, ?string $group, string $local): array
+{
+    $fixture = $dataset === 'base' ? 'assistant-multilingual.json' : 'assistant-gemini-challenges.json';
+    $file = __DIR__ . '/fixtures/' . $fixture;
+    $cases = json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
+    $baseline = [];
+    if (in_array($group, ['A', 'B'], true)) {
+        foreach (file($local . 'gemini-eval-flash-lite-base.jsonl', FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+            $row = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            $baseline[$row['id']] = $row;
+        }
+        if (count($baseline) !== 90 || count(array_filter($baseline, static fn ($row) => $row['passed'])) !== 61
+            || array_diff(array_column($cases, 'id'), array_keys($baseline))) {
+            throw new RuntimeException('The complete original Day 4 checkpoint is required.');
+        }
+    }
+    if ($group === 'A') {
+        $cases = array_values(array_filter($cases, static fn ($case) => !$baseline[$case['id']]['passed']));
+    }
+    return [$cases, $baseline, $file];
+}
+
 function evaluationBudget(string $path, array $config): array
 {
     $ledger = [];
@@ -56,6 +78,9 @@ function evaluationReport(array $cases, array $seen, array $batchCaseIds, ?array
         $inBatch = in_array($case['id'], $batchCaseIds, true);
         $batchPassed += (int) ($inBatch && $entry['passed']);
         $checks = $entry['checks'];
+        if (array_key_exists('generatedArgumentsMatch', $entry)) {
+            $checks['generatedArguments'] = $entry['generatedArgumentsMatch'];
+        }
         if ($case['clarification_required']) {
             $checks['requiredClarification'] = ($checks['intent'] ?? false) && ($checks['clarification'] ?? false)
                 && ($checks['tool'] ?? false);

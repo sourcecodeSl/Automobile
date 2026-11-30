@@ -146,10 +146,22 @@ foreach ([
     });
     $failure = fails($code, fn () => $provider->complete($request + [], 8000, 300));
     check($attempts === 1, 'No automatic retry');
+    if ($status !== 200) {
+        $category = match ($code) {
+            'provider_authentication' => 'authentication',
+            'provider_rate_limited' => 'rate_limit',
+            default => 'upstream_http',
+        };
+        check($failure->diagnostic === ['category' => $category, 'upstreamStatus' => $status], 'Sanitized upstream category');
+    }
     if ($status === 429) {
         check($failure->retryAfter === 19 && $provider->metrics()['rateLimits'] === 1, 'Quota limit and Retry-After');
     }
 }
+$malformedDiscovery = new GeminiProvider(GeminiProvider::MODEL, 'test-key', static fn () => wire([]));
+$failure = fails('invalid_provider_response', fn () => $malformedDiscovery->complete($request, 8000, 300));
+check($failure->validationStage === 'discovery_envelope' && $failure->validationReason === 'invalid_content_parts',
+    'Malformed discovery parts rejected and classified');
 foreach (['provider_timeout', 'provider_unavailable'] as $code) {
     $provider = new GeminiProvider(GeminiProvider::MODEL, 'test-key', static fn () => throw new AssistantFailure($code));
     fails($code, fn () => $provider->complete($request, 8000, 300));

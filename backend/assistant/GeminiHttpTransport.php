@@ -60,8 +60,16 @@ final class GeminiHttpTransport
                 if ($limitExceeded) {
                     throw AssistantFailure::invalidResponse('http_transport', 'response_size_limit');
                 }
-                throw new AssistantFailure(curl_errno($handle) === CURLE_OPERATION_TIMEDOUT
-                    ? 'provider_timeout' : 'provider_unavailable');
+                $errno = curl_errno($handle);
+                $category = match ($errno) {
+                    CURLE_OPERATION_TIMEDOUT => 'timeout',
+                    51, 60, 77, 83, 90, 91 => 'tls_verification',
+                    CURLE_SSL_CONNECT_ERROR => 'tls_handshake',
+                    CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_RESOLVE_PROXY, CURLE_COULDNT_CONNECT => 'connection',
+                    default => 'transport',
+                };
+                throw new AssistantFailure($category === 'timeout' ? 'provider_timeout' : 'provider_unavailable',
+                    diagnostic: ['category' => $category, 'curlCode' => $errno]);
             }
             return ['status' => curl_getinfo($handle, CURLINFO_RESPONSE_CODE), 'body' => $body, 'retryAfter' => $retry];
         } finally {

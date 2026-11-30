@@ -37,10 +37,9 @@ final class InventoryTools
         $labels = ['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => $inventory->maxResults()];
         $range = ['min_price' => $nullable($price), 'max_price' => $nullable($price), 'currency' => $currency];
         $byId = ['id' => $id];
-        $defaults = fn (array $args): int => $args['limit'] ?? $this->inventory->maxResults();
-        $search = function (array $args, ?string $forcedSort = null) use ($defaults): array {
+        $search = function (array $args, ?string $forcedSort = null): array {
             $this->checkRanges($args);
-            return $this->inventory->search($args, $defaults($args), $forcedSort ?? ($args['sort'] ?? 'featured'));
+            return $this->inventory->search($args, $args['limit'] ?? $this->inventory->maxResults(), $forcedSort ?? ($args['sort'] ?? 'featured'));
         };
         $this->register('search_vehicles', 'Search available listings. All filters are inclusive and combined with AND.',
             $filters + ['limit' => $limit, 'sort' => ['type' => 'string', 'enum' => PublicInventory::sortNames()]], [], $listingList, $search);
@@ -58,11 +57,15 @@ final class InventoryTools
                     ['first_id' => $id, 'second_id' => $id, 'amount' => $price, 'currency' => $currency],
                     ['first_id', 'second_id', 'amount', 'currency'])],
             ], ['listings', 'price_differences']), fn ($args) => $this->compare($args['ids']));
-        $this->register('get_available_brands', 'List distinct makes of available vehicles.',
-            ['limit' => $limit], [], $labels, fn ($args) => $this->inventory->distinct('make', null, $defaults($args)));
-        $this->register('get_available_models', 'List distinct models, optionally limited to a make.',
+        $this->register('get_available_brands', 'List distinct makes of available vehicles. The default limit is '
+            . $this->discoveryLimit('get_available_brands') . '.',
+            ['limit' => $limit], [], $labels, fn ($args) => $this->inventory->distinct('make', null,
+                $args['limit'] ?? $this->discoveryLimit('get_available_brands')));
+        $this->register('get_available_models', 'List distinct models, optionally limited to a make. The default limit is '
+            . $this->discoveryLimit('get_available_models') . '.',
             ['make' => $text, 'limit' => $limit], [], $labels,
-            fn ($args) => $this->inventory->distinct('model', $args['make'] ?? null, $defaults($args)));
+            fn ($args) => $this->inventory->distinct('model', $args['make'] ?? null,
+                $args['limit'] ?? $this->discoveryLimit('get_available_models')));
         $this->register('get_price_range', 'Return exact public minimum and maximum prices, or nulls for empty stock.',
             ['make' => $text], [], self::object($range, array_keys($range)),
             fn ($args) => array_intersect_key($this->inventory->summary($args['make'] ?? null), $range));
@@ -77,6 +80,32 @@ final class InventoryTools
     public function contracts(): array
     {
         return array_map(static fn (array $tool) => array_diff_key($tool, ['handler' => true]), $this->tools);
+    }
+
+    public function discoveryLimit(string $name): ?int
+    {
+        return match ($name) {
+            'get_available_brands' => min(10, $this->inventory->maxResults()),
+            'get_available_models' => min(5, $this->inventory->maxResults()),
+            default => null,
+        };
+    }
+
+    public function correctRepeatedLetter(string $field, string $value, ?string $make): ?string
+    {
+        if (!in_array($field, ['make', 'model'], true) || !preg_match('/^[a-z][a-z0-9 -]{3,79}$/iD', $value)
+            || !preg_match('/([a-z])\1/i', $value)) {
+            return null;
+        }
+        $original = strtolower($value);
+        $candidates = [$original];
+        for ($index = 1; $index < strlen($original); $index++) {
+            if ($original[$index] === $original[$index - 1] && ctype_alpha($original[$index])) {
+                $candidates[] = substr_replace($original, '', $index, 1);
+            }
+        }
+        $matches = $this->inventory->distinct($field, $make, 2, array_values(array_unique($candidates)));
+        return count($matches) === 1 && strtolower($matches[0]) !== $original ? $matches[0] : null;
     }
 
     public function execute(string $name, array $arguments): array

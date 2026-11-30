@@ -132,10 +132,10 @@ try {
 } catch (AssistantFailure $error) {
     if (getenv('AI_GEMINI_DIAGNOSTICS') === '1' && getenv('AUTOMOBILE_LOCAL_API') === '1'
         && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)
-        && $error->validationStage !== null) {
+        && ($error->validationStage !== null || $error->diagnostic !== [] || $error->safeCode === 'invalid_tool_call')) {
         error_log('Assistant validation ' . $requestId . ' ' . json_encode([
             'stage' => $error->validationStage, 'reason' => $error->validationReason,
-        ]));
+        ] + $error->diagnostic));
     }
     if ($error->retryAfter !== null && $error->retryAfter > 0) {
         header('Retry-After: ' . $error->retryAfter);

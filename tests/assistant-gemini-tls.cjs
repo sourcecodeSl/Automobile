@@ -39,16 +39,16 @@ async function run() {
           $response = $transport($argv[2], ['Content-Type: application/json'], '{}', (int) $argv[4]);
           echo $response['status'];
       } catch (AssistantFailure $error) {
-          echo $error->safeCode;
+          echo $error->safeCode . (isset($error->diagnostic['category']) ? ':' . $error->diagnostic['category'] : '');
       }
     `
     try {
       for (const [host, route, ca, timeout, expected] of [
-        ['localhost', '/ok', '', '1500', 'provider_unavailable'],
-        ['127.0.0.1', '/ok', cert, '1500', 'provider_unavailable'],
+        ['localhost', '/ok', '', '1500', 'provider_unavailable:tls_verification'],
+        ['127.0.0.1', '/ok', cert, '1500', 'provider_unavailable:tls_verification'],
         ['localhost', '/ok', cert, '1500', '200'],
         ['localhost', '/large', cert, '1500', 'invalid_provider_response'],
-        ['localhost', '/slow', cert, '150', 'provider_timeout'],
+        ['localhost', '/slow', cert, '150', 'provider_timeout:timeout'],
       ]) {
         const child = spawn(php, ['-n', '-d', 'extension_dir=.local-dev/php/ext', '-d', 'extension=curl', '-r', source,
           path.join(root, 'backend', 'assistant', 'GeminiHttpTransport.php'),

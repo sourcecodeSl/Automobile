@@ -1,16 +1,57 @@
 param(
     [switch]$GeminiFlashLite,
     [switch]$CheckConfiguration,
-    [switch]$EvaluateOriginal
+    [switch]$EvaluateOriginal,
+    [ValidateSet('A','B','C','All')][string]$EvaluateDay5,
+    [ValidateSet('A','B','C','All')][string]$PlanDay5,
+    [ValidateSet('FlashLite','Flash')][string]$Day5Model = 'FlashLite'
 )
 
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Join-Path $PSScriptRoot '..')
 $env:AUTOMOBILE_LOCAL_API = '1'
+if ($PlanDay5 -and ($EvaluateDay5 -or $EvaluateOriginal -or $GeminiFlashLite -or $CheckConfiguration)) {
+    throw 'Use -PlanDay5 by itself with optional -Day5Model.'
+}
+if ($PlanDay5) {
+    $env:AI_GEMINI_PLAN_GROUP = $PlanDay5.ToUpperInvariant()
+    $env:AI_GEMINI_PLAN_MODEL = $Day5Model
+    @'
+<?php
+require 'tests/assistant-evaluation-report.php';
+$group = getenv('AI_GEMINI_PLAN_GROUP');
+$flash = getenv('AI_GEMINI_PLAN_MODEL') === 'Flash';
+$groups = $group === 'ALL' ? ['A', 'B', 'C'] : [$group];
+$counts = [];
+foreach ($groups as $id) {
+    [$cases] = evaluationCases($id === 'C' ? 'challenge' : 'base', $id, '.local-dev/');
+    $counts[$id] = count($cases);
+}
+$budget = evaluationBudget('.local-dev/gemini-budget.json', [
+    'geminiDailyRequests' => $flash ? 20 : 350,
+    'geminiRequestsPerMinute' => $flash ? 5 : 10,
+]);
+unset($budget['recent'], $budget['timestamp']);
+echo json_encode([
+    'group' => $group,
+    'model' => $flash ? 'gemini-3.8-flash' : 'gemini-3.5-flash-lite',
+    'caseCount' => array_sum($counts),
+    'casesByGroup' => $counts,
+    'upperBoundIncludingMargin' => array_sum($counts) * 5 + 5,
+    'canStartProviderCase' => $budget['dailyRemaining'] >= 10,
+    'budget' => $budget,
+], JSON_THROW_ON_ERROR), PHP_EOL;
+'@ | & ./.local-dev/php/php.exe -n
+    if ($LASTEXITCODE -ne 0) { throw 'Day 5 evaluation plan check failed.' }
+    return
+}
 if ($EvaluateOriginal -and !$GeminiFlashLite) {
     throw 'Use -GeminiFlashLite when evaluating the original live fixture.'
 }
-if ($GeminiFlashLite) {
+if ($EvaluateDay5 -and ($EvaluateOriginal -or $GeminiFlashLite -or $CheckConfiguration)) {
+    throw 'Use -EvaluateDay5 by itself with optional -Day5Model.'
+}
+if ($GeminiFlashLite -or $EvaluateDay5) {
     if ([string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY)) {
         throw 'Start this profile from the private terminal that already has GEMINI_API_KEY.'
     }
@@ -23,6 +64,11 @@ if ($GeminiFlashLite) {
     $env:AI_GEMINI_DIAGNOSTICS = '1'
     $env:AI_GEMINI_TRACE_TOOLS = '1'
     $env:AI_REQUEST_TIMEOUT = '25'
+    if ($EvaluateDay5 -and $Day5Model -eq 'Flash') {
+        $env:AI_MODEL = 'gemini-3.8-flash'
+        $env:AI_GEMINI_DAILY_REQUESTS = '20'
+        $env:AI_GEMINI_REQUESTS_PER_MINUTE = '5'
+    }
 }
 
 $phpArgs = @('-n', '-d', 'extension_dir=.local-dev/php/ext', '-d', 'extension=pdo_mysql',
@@ -55,9 +101,11 @@ echo json_encode([
     if ($CheckConfiguration) { return }
 }
 
-if ($EvaluateOriginal) {
+if ($EvaluateOriginal -or $EvaluateDay5) {
     $env:AI_GEMINI_EVAL_SET = 'base'
-    $env:AI_GEMINI_EVAL_LIMIT = '90'
+    $env:AI_GEMINI_EVAL_DAY5_GROUP = if ($EvaluateDay5 -eq 'All') { 'all' }
+        elseif ($EvaluateDay5) { $EvaluateDay5.ToUpperInvariant() } else { '' }
+    $env:AI_GEMINI_EVAL_LIMIT = '150'
     $env:AI_GEMINI_EVAL_DELAY_MS = '1000'
     & node tests/run-assistant-tools.cjs --live-gemini
     if ($LASTEXITCODE -ne 0) { throw 'The synthetic live evaluation runner failed.' }
