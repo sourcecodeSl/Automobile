@@ -1,5 +1,7 @@
 param(
     [switch]$GeminiFlashLite,
+    [switch]$ScriptedAssistant,
+    [ValidateRange(1024,65535)][int]$Port = 8187,
     [switch]$CheckConfiguration,
     [switch]$EvaluateOriginal,
     [ValidateSet('A','B','C','All')][string]$EvaluateDay5,
@@ -10,6 +12,15 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Join-Path $PSScriptRoot '..')
 $env:AUTOMOBILE_LOCAL_API = '1'
+if ($ScriptedAssistant -and ($GeminiFlashLite -or $CheckConfiguration -or $EvaluateOriginal -or $EvaluateDay5 -or $PlanDay5)) {
+    throw 'Use the scripted profile separately from Gemini, planning and evaluation profiles.'
+}
+if ($ScriptedAssistant) {
+    $env:AI_ASSISTANT_ENABLED = '1'
+    $env:AI_PROVIDER = 'offline'
+    $env:AI_GEMINI_TRACE_TOOLS = '0'
+    $env:AI_GEMINI_DIAGNOSTICS = '0'
+}
 if ($PlanDay5 -and ($EvaluateDay5 -or $EvaluateOriginal -or $GeminiFlashLite -or $CheckConfiguration)) {
     throw 'Use -PlanDay5 by itself with optional -Day5Model.'
 }
@@ -92,6 +103,9 @@ echo json_encode([
     'dailyCap' => $config['geminiDailyRequests'],
     'minuteCap' => $config['geminiRequestsPerMinute'],
     'timeoutSeconds' => $config['timeout'],
+    'connectTimeoutSeconds' => $config['connectTimeout'],
+    'httpSafetyMarginRequests' => 5,
+    'publicChatEnabled' => false,
     'diagnostics' => getenv('AI_GEMINI_DIAGNOSTICS') === '1',
     'toolTrace' => getenv('AI_GEMINI_TRACE_TOOLS') === '1',
     'syntheticOnly' => $config['geminiSyntheticOnly'],
@@ -112,10 +126,11 @@ if ($EvaluateOriginal -or $EvaluateDay5) {
     return
 }
 
-$listener = netstat.exe -ano -p tcp | Select-String '^\s*TCP\s+\S+:8187\s+\S+\s+LISTENING\s+\d+\s*$'
+$listener = netstat.exe -ano -p tcp | Select-String "^\s*TCP\s+\S+:$Port\s+\S+\s+LISTENING\s+\d+\s*$"
 if ($listener) {
-    throw 'Port 8187 already has a listener. Stop the existing PHP server before restarting.'
+    throw "Port $Port already has a listener. Stop the existing PHP server or select an unused local port."
 }
 
-& ./.local-dev/php/php.exe @phpArgs -S 127.0.0.1:8187 -t .local-dev/php scripts/local-router.php
+$router = if ($ScriptedAssistant) { 'tests/assistant-integration-router.php' } else { 'scripts/local-router.php' }
+& ./.local-dev/php/php.exe @phpArgs -S "127.0.0.1:$Port" -t .local-dev/php $router
 if ($LASTEXITCODE -ne 0) { throw "Local PHP exited with code $LASTEXITCODE." }

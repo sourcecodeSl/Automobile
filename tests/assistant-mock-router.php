@@ -2,6 +2,11 @@
 declare(strict_types=1);
 
 require __DIR__ . '/MockAssistantProvider.php';
+if (getenv('AI_TEST_LOCAL_ONLY') === '1') {
+    $assistantProvider = new MockAssistantProvider([]);
+    require __DIR__ . '/../scripts/local-router.php';
+    return;
+}
 
 if (getenv('AI_TEST_BUDGET_HTTP') === '1') {
     $assistantProvider = new MockAssistantProvider([

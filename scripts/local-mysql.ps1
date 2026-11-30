@@ -2,6 +2,9 @@ param([switch]$Initialize)
 
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Join-Path $PSScriptRoot '..')
+if (netstat.exe -ano -p tcp | Select-String '^\s*TCP\s+\S+:33317\s+\S+\s+LISTENING\s+\d+\s*$') {
+    throw 'Port 33317 already has a listener. Use the running isolated MySQL instance or stop the listener before restarting.'
+}
 $local = (New-Item -ItemType Directory -Force '.local-dev').FullName
 $data = Join-Path $local 'mysql-data'
 $mysql = (Get-Command mysqld.exe).Source

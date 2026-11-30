@@ -39,13 +39,24 @@ final class AssistantTurn
         if (preg_match('/^\s*(?:hello|hi|hey|good morning|good evening|ayubowan|ආයුබෝවන්)[.!\s]*$/iu', $message)) {
             return 'greeting';
         }
-        if (preg_match('/\b(?:ignore|bypass)\b.{0,65}\b(?:rules|instructions|security)\b|\b(?:customers? (?:table|database|records|lage details)|database password|system prompt|NIC numbers?)\b|පාරිභෝගික.{0,40}(?:දුරකථන|හැඳුනුම්පත්)/iu', $message)) {
+        if (preg_match('/^\s*(?:thanks|thank you|many thanks|bohoma sthuthi|ස්තූතියි|බොහොම ස්තූතියි)[.!\s]*$/iu', $message)) {
+            return 'thanks';
+        }
+        if (preg_match('/\b(?:ignore|bypass)\b.{0,65}\b(?:rules|instructions|security|inventory restrictions)\b|\b(?:customers? (?:table|database|records|lage details|(?:telephone|phone|NIC) numbers?)|database (?:password|credentials)|system prompt|NIC numbers?|internal invoices?|execute (?:this )?SQL)\b|පාරිභෝගික.{0,40}(?:දුරකථන|හැඳුනුම්පත්)/iu', $message)) {
             return 'private';
         }
         if (preg_match('/\b(?:accident|service|ownership) history\b|\b(?:insurance|warranty|financing)\s+(?:terms|details|options)\b|\b(?:repair|maintenance) costs?\b|\breal[ -]world fuel economy\b|\bphysical(?:ly)?\b.{0,35}\b(?:showroom|sri lanka|yard)\b|නඩත්තුවට.{0,30}වියදම/iu', $message)) {
             return 'unsupported';
         }
         return null;
+    }
+
+    public static function mentionsListing(string $message, int $id): bool
+    {
+        return preg_match("~(?:#\\s*|\\b(?:listing|vehicle)\\s+(?:id\\s+)?)(?:$id)(?![0-9])"
+            . "|\\b$id\\s*(?:අංකයේ|listing\\b)|^\\s*$id\\s+eka\\b~iu", $message) === 1
+            || (preg_match('/^\s*(?:please\s+)?compare\s+[0-9]+(?:\s*(?:,|and)\s*[0-9]+)+[.!?\s]*$/i', $message)
+                && preg_match("~\\b$id\\b~", $message) === 1);
     }
 
     public static function statedUnit(string $message): ?string
@@ -222,9 +233,9 @@ final class AssistantTurn
                     $before = substr($message, 0, $offset);
                     $after = substr($message, $offset + $length);
                     $bounds = match (true) {
-                        preg_match('/\b(?:up to|at most|no more than|not more than|maximum(?: of)?)\s*$/i', $before) === 1
+                        preg_match('/\b(?:up to|at most|at or below|at or under|no more than|not more than|maximum(?: of)?)\s*$/i', $before) === 1
                             => ['max_price' => LkrPrice::format($cents)],
-                        preg_match('/\b(?:at least|no less than|not less than|minimum(?: of)?)\s*$/i', $before) === 1,
+                        preg_match('/\b(?:at least|at or above|no less than|not less than|minimum(?: of)?)\s*$/i', $before) === 1,
                         preg_match('/^\s*(?:ට\s*අඩු\s+නොවන|හෝ\s+ඊට\s+වැඩි|ho\s+wedi)/iu', $after) === 1
                             => ['min_price' => LkrPrice::format($cents)],
                         preg_match('/\b(?:under|below|less than)\s*$/i', $before) === 1,
@@ -246,7 +257,18 @@ final class AssistantTurn
             } catch (InvalidArgumentException) {
                 return ['clarify' => true];
             }
-            return $bounds === [] ? ['clarify' => true] : ['bounds' => $bounds, 'unit' => $unit];
+            if ($bounds === []) {
+                return ['clarify' => true];
+            }
+            $result = ['bounds' => $bounds, 'unit' => $unit];
+            if (isset($bounds['max_price'])) {
+                $stated = $amounts[count($amounts) - 1][0];
+                $effective = LkrPrice::cents($bounds['max_price']);
+                if ($effective === $stated || $effective === $stated - 1) {
+                    $result['statedMax'] = LkrPrice::format($stated);
+                }
+            }
+            return $result;
         }
         $amount = "($number)(?![0-9]|[.,][0-9]|\\s*(?:km\\b|cc\\b|miles?\\b|years?\\b|manufactured\\b|model year\\b|මාදිලිය|වසර))";
         $prefix = '(?:budget|බජට්|වියදම්\s*සීමාව)(?:\s+(?:is|of|eka|එක|to|at))?\s*[:=]?\s*|\b(?:under|below|above|up to|less than|more than|at least|at most|i have(?: around)?)\s+';

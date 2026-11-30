@@ -53,7 +53,7 @@ if (($argv[1] ?? '') === 'baseline') {
     foreach ([['customer_name'], ['mileage', 'mileage'], ['mileage' => '38000']] as $invalid) {
         try {
             $context = [];
-            $reply('Invalid synthetic selection', $context, [
+            $reply('Check listing #101', $context, [
                 MockAssistantProvider::tools([MockAssistantProvider::call('get_vehicle_details', ['id' => 101])]),
                 MockAssistantProvider::final('en') + ['attributes' => $invalid],
             ]);

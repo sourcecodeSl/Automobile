@@ -178,7 +178,7 @@ if (($argv[1] ?? '') === 'budget-protection') {
         $provider = new MockAssistantProvider([MockAssistantProvider::tools([MockAssistantProvider::call($tool, $arguments)])]);
         $chat = new AssistantConversation($provider, $tools,
             ['maxToolResults' => 25, 'maxConversationTurns' => 6, 'maxOutputTokens' => 400]);
-        $state = ['filters' => ['max_price' => '10000000.00']];
+        $state = ['filters' => ['max_price' => '10000000.00'], 'listingIds' => [101, 104]];
         try {
             $chat->reply('Show automatic ones only.', $state, hrtime(true) + 5_000_000_000);
             $failures++;
@@ -189,6 +189,22 @@ if (($argv[1] ?? '') === 'budget-protection') {
             } else {
                 throw $error;
             }
+        }
+    }
+    foreach (['get_vehicle_details' => ['id' => 104], 'compare_vehicles' => ['ids' => [101, 104]]] as $tool => $arguments) {
+        $provider = new MockAssistantProvider([MockAssistantProvider::tools([MockAssistantProvider::call($tool, $arguments)])]);
+        $chat = new AssistantConversation($provider, $tools,
+            ['maxToolResults' => 25, 'maxConversationTurns' => 6, 'maxOutputTokens' => 400]);
+        $state = ['listingIds' => [101]];
+        try {
+            $chat->reply('Show cars below LKR 104 lakh.', $state, hrtime(true) + 5_000_000_000);
+            $failures++;
+            echo "FAIL $tool accepted an invented listing ID\n";
+        } catch (AssistantFailure $error) {
+            if ($error->validationReason !== 'listing_not_requested') {
+                throw $error;
+            }
+            echo "PASS $tool rejects a provider-invented listing ID\n";
         }
     }
 }

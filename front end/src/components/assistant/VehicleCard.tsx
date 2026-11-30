@@ -3,7 +3,7 @@ import { ArrowUpRight, CalendarDays, CarFront, Cog, Fuel, Gauge, Layers, Setting
 import { Link } from 'react-router-dom';
 import { formatExactPrice, type Vehicle } from './api';
 
-export default function VehicleCard({ car, onView }: { car: Vehicle; onView: () => void }) {
+export default function VehicleCard({ car, onView, reasons }: { car: Vehicle; onView: () => void; reasons?: string[] }) {
   const [broken, setBroken] = useState<string[]>([]);
   const image = [car.coverUrl, ...car.galleryUrls].find(url => url && !broken.includes(url));
   const title = car.title || [car.make, car.model, car.variant].filter(Boolean).join(' ');
@@ -34,6 +34,7 @@ export default function VehicleCard({ car, onView }: { car: Vehicle; onView: () 
           <div key={label}><dt><Icon size={13} aria-hidden="true" />{label}</dt><dd>{value}</dd></div>
         ))}
       </dl>
+      {reasons?.length ? <ul className="chat-car-reasons">{reasons.map(reason => <li key={reason}>{reason}</li>)}</ul> : null}
       <Link to={`/#vehicle-${car.id}`} onClick={onView} className="chat-car-link" aria-label={`View Vehicle: ${title}`}>
         View Vehicle <ArrowUpRight size={15} aria-hidden="true" />
       </Link>

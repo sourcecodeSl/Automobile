@@ -108,7 +108,7 @@ final class InventoryTools
         return count($matches) === 1 && strtolower($matches[0]) !== $original ? $matches[0] : null;
     }
 
-    public function execute(string $name, array $arguments): array
+    public function execute(string $name, array $arguments, ?string $preferredMake = null): array
     {
         $tool = $this->tools[$name] ?? null;
         if ($tool === null) {
@@ -123,6 +123,11 @@ final class InventoryTools
                 $value = self::validate($value, $schema['properties'][$key]);
             }
             unset($value);
+            if ($preferredMake !== null && $name === 'search_vehicles') {
+                $this->checkRanges($arguments);
+                return ['data' => $this->inventory->search($arguments, $arguments['limit'] ?? $this->inventory->maxResults(),
+                    $arguments['sort'] ?? 'featured', self::validate($preferredMake, $schema['properties']['make']))];
+            }
             return ['data' => $tool['handler']($arguments)];
         } catch (InvalidArgumentException) {
             return ['error' => ['code' => 'invalid_arguments', 'message' => 'Arguments do not satisfy this tool contract.']];

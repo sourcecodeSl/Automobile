@@ -30,6 +30,15 @@ try {
     if (!$config['enabled']) {
         assistantError(503, 'assistant_disabled', 'The vehicle assistant is unavailable.');
     }
+    // The deployment build remains closed to non-local requests, including behind a proxy.
+    if (!assistantIsLocalRequest()) {
+        assistantError(501, 'chat_not_implemented', 'Chat is unavailable in this environment.');
+    }
+    $origin = $_SERVER['HTTP_ORIGIN'] ?? null;
+    if (($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '') === 'cross-site'
+        || ($origin !== null && preg_match('~^https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?$~D', $origin) !== 1)) {
+        assistantError(403, 'assistant_origin_forbidden', 'This website cannot send requests to the assistant.');
+    }
     $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0]));
     if ($type !== 'application/json') {
         assistantError(415, 'unsupported_media_type', 'Send application/json.');
@@ -57,11 +66,11 @@ try {
         assistantError(422, 'invalid_message', 'Send a non-empty message within the configured length limit.');
     }
     // A private local test router may inject an adapter in PHP scope. HTTP inputs cannot.
-    if (getenv('AUTOMOBILE_LOCAL_API') !== '1' || !in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)) {
-        assistantError(501, 'chat_not_implemented', 'Chat is unavailable in this environment.');
-    }
     if (!$reset && !(($assistantProvider ?? null) instanceof AssistantProvider) && $config['provider'] === 'gemini') {
-        $assistantProvider = GeminiProvider::fromConfig($config, getenv('AI_GEMINI_TRACE_TOOLS') === '1');
+        // The HTTP path and evaluator share the ledger and the same five-request reserve.
+        $providerConfig = $config;
+        $providerConfig['geminiDailyRequests'] = max(0, $config['geminiDailyRequests'] - 5);
+        $assistantProvider = GeminiProvider::fromConfig($providerConfig, getenv('AI_GEMINI_TRACE_TOOLS') === '1');
     }
     if (!$reset && !(($assistantProvider ?? null) instanceof AssistantProvider)) {
         assistantError(501, 'chat_not_implemented', 'Chat is unavailable in this release.');

@@ -30,9 +30,9 @@ check(count($rows) === 1 && $rows[0]['title'] === 'Demo Toyota Aqua'
     && $rows[0]['status'] === 'available', 'Real MySQL retrieval excludes reserved stock');
 check($inventory->available(1) === $rows && $rows[0]['price'] === '8750000.00'
     && $rows[0]['priceCurrency'] === 'LKR', 'Result limit and exact decimal price');
-check(is_string($rows[0]['coverUrl']) && count($rows[0]['galleryUrls']) === 1
+check($rows[0]['coverUrl'] === null && $rows[0]['galleryUrls'] === []
     && !str_contains(json_encode($rows, JSON_THROW_ON_ERROR), 'uploads')
-    && !array_key_exists('description', $rows[0]), 'Opaque public image URLs and safe projection');
+    && !array_key_exists('description', $rows[0]), 'Generic demo image suppressed and public projection preserved');
 try {
     $inventory->available(3);
     check(false, 'Excessive limit rejected');
@@ -61,8 +61,7 @@ $fixture->exec("CREATE TABLE assistant_public_vehicles AS SELECT 1 AS id, 'ප�
     NULL AS make, NULL AS model, NULL AS year, NULL AS mileage, NULL AS fuel_type, NULL AS transmission,
     NULL AS engine_cc, NULL AS color, NULL AS vehicle_condition, '12345678.90' AS price,
     'available' AS status, 'backend/uploads/documents/private.png' AS cover_key, 1 AS sort_order WHERE 0");
-$fixture->exec('CREATE TABLE assistant_public_images AS SELECT 1 AS id, 1 AS vehicle_id,
-    NULL AS image_key, 1 AS sort_order WHERE 0');
+$fixture->exec('CREATE TABLE assistant_public_images (id INTEGER, vehicle_id INTEGER, image_key TEXT, sort_order INTEGER)');
 $mock = new PublicInventory($fixture, 2);
 check($mock->available(2) === [], 'Empty inventory returns empty list');
 $fixture->exec("INSERT INTO assistant_public_vehicles VALUES
@@ -73,6 +72,11 @@ $row = $mock->available(1)[0];
 check($row['title'] === 'පරීක්ෂණ වාහනය' && $row['make'] === null && $row['engine_cc'] === null
     && $row['coverUrl'] === null && $row['galleryUrls'] === [] && $row['price'] === '12345678.90',
     'Sinhala and nulls preserved, private media paths suppressed');
+$fixture->exec("UPDATE assistant_public_vehicles SET cover_key = 'backend/uploads/sale_vehicles/test.png' WHERE id = 1");
+$fixture->exec("INSERT INTO assistant_public_images VALUES (2, 1, 'backend/uploads/sale_vehicles/detail.png', 2)");
+$row = $mock->available(1)[0];
+check($row['coverUrl'] === '/backend/api/assistant-media.php?cover=1'
+    && $row['galleryUrls'] === ['/backend/api/assistant-media.php?image=2'], 'Approved media still uses opaque public URLs');
 putenv('AUTOMOBILE_LOCAL_API');
 putenv('AI_DB_HOST');
 putenv('AI_DB_NAME');

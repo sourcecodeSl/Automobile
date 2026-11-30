@@ -33,7 +33,7 @@ final class PublicInventory
         return array_keys(self::SORTS);
     }
 
-    public function search(array $filters, int $limit, string $sort): array
+    public function search(array $filters, int $limit, string $sort, ?string $preferredMake = null): array
     {
         $bindings = [];
         $conditions = [];
@@ -55,7 +55,7 @@ final class PublicInventory
                 $bindings[] = $filters[$key];
             }
         }
-        return $this->listings($conditions, $bindings, $limit, $sort);
+        return $this->listings($conditions, $bindings, $limit, $sort, preferredMake: $preferredMake);
     }
 
     public function details(array $ids): array
@@ -115,16 +115,22 @@ final class PublicInventory
         return $statement;
     }
 
-    private function listings(array $conditions, array $bindings, int $limit, string $sort, ?int $cap = null): array
+    private function listings(array $conditions, array $bindings, int $limit, string $sort, ?int $cap = null,
+        ?string $preferredMake = null): array
     {
         if ($limit < 1 || $limit > ($cap ?? $this->maxResults) || !isset(self::SORTS[$sort])) {
             throw new InvalidArgumentException('Inventory limit out of range');
         }
         $where = $conditions === [] ? '' : ' WHERE ' . implode(' AND ', $conditions);
+        $order = self::SORTS[$sort];
+        if ($preferredMake !== null) {
+            $order = 'CASE WHEN BINARY LOWER(make) = BINARY LOWER(?) THEN 0 ELSE 1 END, ' . $order;
+            $bindings[] = $preferredMake;
+        }
         $list = $this->query(
             'SELECT id, title, make, model, year, mileage, fuel_type, transmission, engine_cc,
                     color, vehicle_condition, CAST(price AS CHAR) AS price, status, cover_key
-             FROM assistant_public_vehicles' . $where . ' ORDER BY ' . self::SORTS[$sort] . ' LIMIT ?',
+             FROM assistant_public_vehicles' . $where . ' ORDER BY ' . $order . ' LIMIT ?',
             [...$bindings, $limit]
         );
         $gallery = $this->db->prepare(
@@ -165,7 +171,8 @@ final class PublicInventory
 
     private static function isPublicImageKey(mixed $key): bool
     {
-        if (!is_string($key)) {
+        // The local fixture reuses the marketing hero. It is not a photo of the listed vehicle.
+        if (!is_string($key) || $key === 'backend/uploads/local-demo/vehicle.png') {
             return false;
         }
         $directory = getenv('AUTOMOBILE_LOCAL_API') === '1' ? '(?:sale_vehicles|local-demo)' : 'sale_vehicles';

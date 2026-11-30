@@ -21,6 +21,7 @@ final class GeminiHttpTransport
         $body = '';
         $retry = null;
         $limitExceeded = false;
+        $connectLimit = min($this->connectMs, $remainingMs);
         try {
             $options = [
                 CURLOPT_POST => true,
@@ -30,7 +31,7 @@ final class GeminiHttpTransport
                 CURLOPT_FOLLOWLOCATION => false,
                 CURLOPT_SSL_VERIFYPEER => true,
                 CURLOPT_SSL_VERIFYHOST => 2,
-                CURLOPT_CONNECTTIMEOUT_MS => min($this->connectMs, $remainingMs),
+                CURLOPT_CONNECTTIMEOUT_MS => $connectLimit,
                 CURLOPT_TIMEOUT_MS => $remainingMs,
                 CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$body, &$limitExceeded): int {
                     if (strlen($body) + strlen($chunk) > 262144) {
@@ -68,8 +69,17 @@ final class GeminiHttpTransport
                     CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_RESOLVE_PROXY, CURLE_COULDNT_CONNECT => 'connection',
                     default => 'transport',
                 };
-                throw new AssistantFailure($category === 'timeout' ? 'provider_timeout' : 'provider_unavailable',
-                    diagnostic: ['category' => $category, 'curlCode' => $errno]);
+                $diagnostic = ['category' => $category, 'curlCode' => $errno];
+                if ($category === 'timeout') {
+                    $info = curl_getinfo($handle);
+                    $diagnostic += ['connectLimitMs' => $connectLimit, 'totalLimitMs' => $remainingMs];
+                    foreach (['namelookup_time_us' => 'dnsMs', 'connect_time_us' => 'tcpMs',
+                        'appconnect_time_us' => 'tlsMs', 'starttransfer_time_us' => 'firstByteMs'] as $key => $label) {
+                        $diagnostic[$label] = isset($info[$key]) && $info[$key] > 0
+                            ? intdiv($info[$key], 1000) : null;
+                    }
+                }
+                throw new AssistantFailure($category === 'timeout' ? 'provider_timeout' : 'provider_unavailable', diagnostic: $diagnostic);
             }
             return ['status' => curl_getinfo($handle, CURLINFO_RESPONSE_CODE), 'body' => $body, 'retryAfter' => $retry];
         } finally {

@@ -11,6 +11,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
     http_response_code(405);
     exit;
 }
+if (!assistantIsLocalRequest()) {
+    http_response_code(404);
+    exit;
+}
 
 try {
     $isCover = array_key_exists('cover', $_GET);

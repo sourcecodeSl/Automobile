@@ -11,6 +11,7 @@ final class AssistantReply
     private const COPY = [
         'en' => [
             'greeting' => 'Welcome to D&N Automart. What kind of vehicle are you looking for?',
+            'thanks' => 'You’re welcome. I’m here if you have another vehicle question.',
             'clarify_budget' => 'What is your budget in LKR? You can also give it in lakhs or millions.',
             'clarify_vehicle' => 'Which listing would you like me to check?',
             'clarify_preferences' => 'Which features matter most to you, such as fuel type, transmission or budget?',
@@ -27,6 +28,7 @@ final class AssistantReply
         ],
         'si' => [
             'greeting' => 'D&N Automart වෙත සාදරයෙන් පිළිගනිමු. ඔබ සොයන්නේ මොන වගේ වාහනයක්ද?',
+            'thanks' => 'ඔබට ස්තූතියි. තවත් වාහන පිළිබඳ ප්‍රශ්නයක් තිබේ නම් අහන්න.',
             'clarify_budget' => 'ඔබේ වියදම් සීමාව රුපියල්වලින් කීයද? ලක්ෂ හෝ මිලියනවලින් කියන්නත් පුළුවන්.',
             'clarify_vehicle' => 'මම පරීක්ෂා කරන්න ඕන මොන වාහන දැන්වීමද?',
             'clarify_preferences' => 'ඔබට වඩා වැදගත් ඉන්ධන වර්ගය, ගියර් වර්ගය හෝ මිල සීමාව මොකක්ද?',
@@ -43,6 +45,7 @@ final class AssistantReply
         ],
         'singlish' => [
             'greeting' => 'D&N Automart ekata ayubowan! Oyata mona wage vehicle ekakda one?',
+            'thanks' => 'Bohoma sthuthi. Thawa wahana prashnayak thiyenawa nam ahanna.',
             'clarify_budget' => 'Oyage budget eka rupiyal keeyada? Laksha hari million walin kiyannath puluwan.',
             'clarify_vehicle' => 'Mona listing eka da check karanna one?',
             'clarify_preferences' => 'Oyata wedagat fuel type eka, transmission eka, nathnam budget eka da?',
@@ -59,6 +62,7 @@ final class AssistantReply
         ],
         'mixed' => [
             'greeting' => 'D&N Automart වෙත සාදරයෙන් පිළිගනිමු. මොන වගේ vehicle එකක්ද හොයන්නේ?',
+            'thanks' => 'ස්තූතියි. තවත් vehicle question එකක් තියෙනවා නම් අහන්න.',
             'clarify_budget' => 'ඔයාගේ budget එක LKR වලින් කීයද? ලක්ෂ හෝ millions වලින් කියන්නත් පුළුවන්.',
             'clarify_vehicle' => 'Check කරන්න ඕන මොන listing එකද?',
             'clarify_preferences' => 'ඔයාට වැඩියෙන් වැදගත් fuel type එක, transmission එක, නැත්නම් budget එකද?',

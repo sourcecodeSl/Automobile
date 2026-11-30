@@ -40,6 +40,7 @@ async function run() {
           echo $response['status'];
       } catch (AssistantFailure $error) {
           echo $error->safeCode . (isset($error->diagnostic['category']) ? ':' . $error->diagnostic['category'] : '');
+          if ($error->safeCode === 'provider_timeout') echo '|' . json_encode($error->diagnostic, JSON_THROW_ON_ERROR);
       }
     `
     try {
@@ -57,7 +58,17 @@ async function run() {
         child.stdout.on('data', data => { output += data })
         const [code] = await once(child, 'close')
         assert.equal(code, 0)
-        assert.equal(output, expected, host + route)
+        const [status, diagnostic] = output.split('|')
+        assert.equal(status, expected, host + route)
+        if (route === '/slow') {
+          const timing = JSON.parse(diagnostic)
+          assert.equal(timing.connectLimitMs, 150)
+          assert.equal(timing.totalLimitMs, 150)
+          assert.equal(timing.firstByteMs, null)
+          assert.deepEqual(Object.keys(timing).sort(), [
+            'category', 'connectLimitMs', 'curlCode', 'dnsMs', 'firstByteMs', 'tcpMs', 'tlsMs', 'totalLimitMs',
+          ])
+        }
       }
       console.log('PASS: real loopback cURL rejects untrusted and mismatched TLS, accepts trusted TLS, and enforces size and timeout')
     } finally {

@@ -1,12 +1,15 @@
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 const { once } = require('node:events');
 
 const url = process.argv[2] || 'http://127.0.0.1:5175';
-const budgetEndpoint = process.argv[3];
+const direct = process.argv[3] === '--direct';
+const day8 = direct && process.argv.includes('--day8');
+const budgetEndpoint = direct ? undefined : process.argv[3];
+if (direct && url !== 'http://127.0.0.1:5176') throw new Error('Direct mode requires the isolated local Vite profile.');
 if (budgetEndpoint && !/^http:\/\/127\.0\.0\.1:[0-9]+\/backend\/api\/assistant\.php$/.test(budgetEndpoint)) {
   throw new Error('The budget endpoint must be the offline loopback PHP fixture.');
 }
@@ -111,7 +114,8 @@ async function main() {
     await cdp('Runtime.enable');
     await cdp('Network.enable');
     await cdp('Page.enable');
-    await cdp('Network.setBlockedURLs', { urls: ['*://generativelanguage.googleapis.com/*', ...budgetEndpoint ? [] : ['*/backend/api/assistant.php']] });
+    await cdp('Network.setBlockedURLs', { urls: ['*://generativelanguage.googleapis.com/*',
+      ...((budgetEndpoint || direct) ? [] : ['*/backend/api/assistant.php'])] });
     if (budgetEndpoint) await cdp('Fetch.enable', { patterns: [{ urlPattern: '*/backend/api/assistant.php' }] });
     await viewport(1440, 900);
     await cdp('Page.navigate', { url });
@@ -119,6 +123,100 @@ async function main() {
     await until(() => evaluate(`!!document.querySelector('nav a[href="#home"]')`), 'landing preloader completed');
     assert.equal(await evaluate("!!document.querySelector('.automart-chat-panel')"), false);
     await click('Open vehicle assistant');
+    if (direct) {
+      assert.ok(!(await text()).includes('Mock preview'));
+      assert.equal(await evaluate("fetch('/backend/api/assistant.php', { method: 'HEAD' }).then(r => r.headers.get('X-Assistant-Test-Provider'))"),
+        'scripted', 'The loopback PHP router must confirm the offline provider before any POST');
+      const card = () => evaluate("Array.from(document.querySelectorAll('.chat-turn:last-child article')).map(c => [c.querySelector('h3').textContent,c.querySelector('.chat-car-price').textContent,c.querySelector('a').hash])");
+      const sql = spawnSync(path.join(out, 'php', 'php.exe'), ['-n', '-d', 'extension_dir=.local-dev/php/ext',
+        '-d', 'extension=pdo_mysql', '-r',
+        "require 'backend/assistant/config.php'; echo json_encode(assistantPdo()->query(\"SELECT id,title,CAST(price AS CHAR) AS price FROM assistant_public_vehicles WHERE id=7 AND BINARY title='Demo Toyota Aqua'\")->fetch(), JSON_THROW_ON_ERROR);",
+      ], { env: { ...process.env, AUTOMOBILE_LOCAL_API: '1' }, encoding: 'utf8' });
+      assert.equal(sql.status, 0, 'Synthetic SQL oracle');
+      const row = JSON.parse(sql.stdout);
+      assert.ok(row);
+      const exact = [[row.title, 'LKR ' + row.price.replace(/\B(?=(\d{3})+\.)/g, ','), '#vehicle-' + row.id]];
+      if (day8) {
+        await send('I need a family car.', 'What is your maximum budget?');
+        await send('My budget is 100.', 'What is your budget');
+        const start = Date.now();
+        await send('lakhs', 'Below your maximum by LKR 1250000.00');
+        console.log('Day 8 first recommendation observed in %d ms', Date.now() - start);
+        assert.deepEqual(await card(), exact);
+        await send('Prefer lower mileage.', 'Lower mileage preference');
+        await screenshot('day8-php-desktop');
+        await viewport(390, 844, true);
+        await send('වාහනයක් නිර්දේශ කරන්න, අඩු ධාවන දුර', 'අඩු ධාවන දුර සඳහා ඔබේ කැමැත්ත');
+        assert.deepEqual(await card(), exact);
+        await screenshot('day8-php-mobile');
+        await viewport(768, 1024);
+        await until(() => evaluate("document.querySelector('.chat-composer').getBoundingClientRect().bottom <= innerHeight"), 'tablet composer');
+        await send('Compare the first two', 'Which listing');
+        await send('Can I book a test drive?', 'Contact the dealership');
+        await until(() => evaluate("!!document.querySelector('.chat-turn:last-child a[href=\"/#contact\"]')"), 'approved contact link');
+        await click('New conversation');
+        await includes('New conversation started');
+        await send('Recommend a vehicle', 'What is your maximum budget?');
+        assert.deepEqual(await card(), []);
+        assert.equal(requests.filter(request => request.includes('generativelanguage.googleapis.com')).length, 0);
+        console.log('PASS: offline browser discovery, clarification, SQL cards, ranking reasons, safe references, contact and reset');
+        return;
+      }
+      const start = Date.now();
+      await send('Show Toyota cars up to LKR 10 million.', 'LKR 8,750,000.00');
+      const browserMs = Date.now() - start;
+      assert.deepEqual(await card(), exact);
+      assert.ok((await text()).includes('Image unavailable'));
+      await click('View Vehicle: Demo Toyota Aqua');
+      await until(() => evaluate("document.body.style.overflow === 'hidden' && [...document.querySelectorAll('h3')].some(h => h.textContent === 'Demo Toyota Aqua')"),
+        'real listing details overlay');
+      await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+      await until(() => evaluate("document.body.style.overflow !== 'hidden'"), 'listing details close');
+      await click('Open vehicle assistant');
+      await send('Automatic ones only.', 'LKR 8,750,000.00');
+      await until(async () => JSON.stringify(await card()) === JSON.stringify(exact), 'saved budget and transmission');
+      await send('Show details', 'LKR 8,750,000.00');
+      await until(async () => JSON.stringify(await card()) === JSON.stringify(exact), 'contextual listing details');
+      await send('What about Honda?', 'couldn’t find');
+      assert.deepEqual(await card(), []);
+      await click('New conversation');
+      await includes('New conversation started');
+      await send('Show details', 'Which listing');
+      assert.deepEqual(await card(), []);
+      await viewport(390, 844, true);
+      await send('ලක්ෂ 100කට අඩුවෙන් තියෙන වාහන මොනවාද?', 'LKR 8,750,000.00');
+      assert.deepEqual(await card(), exact);
+      assert.equal(await evaluate("document.querySelector('.chat-turn:last-child .chat-turn-reply').lang"), 'si');
+      await screenshot('day7-php-mobile');
+      await send('Laksha 100 ta aduwen cars monawada thiyenne?', 'LKR 8,750,000.00');
+      await until(() => evaluate("document.querySelector('.chat-turn:last-child .chat-turn-reply')?.lang === 'si-Latn'"), 'Singlish reply');
+      await send('ලක්ෂ 100ට අඩු cars ටික show කරන්න.', 'LKR 8,750,000.00');
+      await until(async () => JSON.stringify(await card()) === JSON.stringify(exact), 'mixed reply cards');
+      await viewport(1440, 900);
+      await screenshot('day7-php-desktop');
+      await viewport(768, 1024);
+      await until(() => evaluate("document.querySelector('.chat-composer').getBoundingClientRect().bottom <= innerHeight"), 'tablet composer');
+      await click('New conversation');
+      await includes('New conversation started');
+      await send('Mage budget eka 100.', 'budget eka rupiyal');
+      assert.deepEqual(await card(), []);
+      await send('Simulate offline service outage', 'temporarily unavailable');
+      await screenshot('day7-php-error');
+      assert.equal(await evaluate(`import('/src/components/assistant/api.ts').then(async ({ phpChat }) => {
+        const original = window.fetch;
+        try {
+          for (const status of [401, 403, 404, 500, 502, 503]) {
+            window.fetch = async () => new Response('internal debug payload', { status });
+            try { await phpChat.send('Test', new AbortController().signal); return false; }
+            catch (e) { if (e.message !== 'The assistant is temporarily unavailable. Please try again later.') return false; }
+          }
+          return true;
+        } finally { window.fetch = original; }
+      })`), true, 'Frontend error adapter hides raw response bodies');
+      assert.equal(requests.filter(request => request.includes('generativelanguage.googleapis.com')).length, 0);
+      console.log('PASS: same-origin browser → PHP → scripted tools → MySQL; first response observed in %d ms', browserMs);
+      return;
+    }
     if (budgetEndpoint) {
       assert.ok(!(await text()).includes('Mock preview'), 'The browser must use the PHP adapter');
       const cards = () => evaluate(`[...document.querySelectorAll('.chat-turn:last-child article')].map(card => ({

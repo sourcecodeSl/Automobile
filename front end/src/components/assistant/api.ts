@@ -24,6 +24,11 @@ export const replySchema = z.object({
   language: z.enum(assistantLanguages),
   vehicles: z.array(vehicleSchema).max(25),
   clarificationRequired: z.boolean(),
+  recommendations: z.array(z.object({
+    id: z.number().int().positive().max(2147483647),
+    reasons: z.array(z.string().min(1).max(240)).min(1).max(3),
+  })).max(25).optional(),
+  handover: z.literal(true).optional(),
 });
 export type Vehicle = z.infer<typeof vehicleSchema>;
 export type Reply = z.infer<typeof replySchema>;

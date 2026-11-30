@@ -66,3 +66,9 @@ function assistantPdo(): PDO
         PDO::ATTR_TIMEOUT => 3,
     ]);
 }
+
+function assistantIsLocalRequest(): bool
+{
+    return PHP_SAPI === 'cli-server' && getenv('AUTOMOBILE_LOCAL_API') === '1'
+        && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
+}

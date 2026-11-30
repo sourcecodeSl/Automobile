@@ -173,6 +173,7 @@
 .chat-car-specs dd { min-width: 0; font-weight: 600; }
 .chat-car-link { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: .35rem; margin-top: .4rem; border-radius: .6rem; padding: 0 .72rem; background: #eef2ff; color: #2542ad; font-size: .75rem; font-weight: 700; }
 .chat-car-link:hover { background: #e2eaff; }
+.chat-car-reasons { margin: .35rem 0 0; padding-inline-start: 1rem; color: #475569; font-size: .75rem; overflow-wrap: anywhere; list-style: disc; }
 .chat-car-list { display: grid; gap: .6rem; margin-top: .55rem; }
 .chat-car-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .75rem; color: var(--chat-muted); font-size: .72rem; }
 .chat-car-pagination [aria-disabled=true] { color: var(--chat-muted); cursor: default; background: var(--chat-surface); }

@@ -76,3 +76,16 @@ check(AssistantTurn::allowsFilterRemoval('Any colour is fine', 'max_price'), fal
 check(AssistantTurn::allowsFilterRemoval('Show me automatic ones', 'make'), false, 'Keep prior make');
 check(AssistantTurn::allowsFilterRemoval('Start over with a new search', 'engine_cc'), true, 'Explicit reset');
 echo "PASS: $passed deterministic Day 5 assertions\n";
+
+foreach ([
+    'Show cars at or below LKR 10 million.' => ['max_price' => '10000000.00'],
+    'Find vehicles between 70 and 90 lakhs.' => ['min_price' => '7000000.00', 'max_price' => '9000000.00'],
+    'My budget is LKR 8,500,000.' => ['max_price' => '8500000.00'],
+    'Mata laksha 80 ta aduwen car ekak one.' => ['max_price' => '7999999.99'],
+] as $question => $expected) {
+    check(AssistantTurn::budget($question, null)['bounds'] ?? null, $expected, $question);
+}
+check(AssistantTurn::mentionsListing('Show listing #104', 104), true, 'explicit listing reference');
+check(AssistantTurn::mentionsListing('Show cars below LKR 104', 104), false, 'a budget is not a listing reference');
+check(AssistantTurn::mentionsListing('Compare 101 and 104', 104), true, 'both explicitly requested comparison IDs');
+echo "PASS: seven Day 7 amount and listing-reference assertions\n";

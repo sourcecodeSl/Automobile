@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { ArrowUp, Bot, CarFront, CircleAlert, GitCompareArrows, Languages, Leaf, Minus, RotateCcw, Wallet, X } from 'lucide-react';
 import { ChatError, messageLength, messageLimit, phpChat, validMessage, type ChatClient, type Reply } from './api';
 import VehicleCard from './VehicleCard';
@@ -33,7 +33,8 @@ function VehicleRecommendations({ reply, onView }: { reply: Reply; onView: () =>
   if (!total) return null;
   return (
     <div className="chat-car-list" ref={cards}>
-      {reply.vehicles.slice(0, count).map(car => <VehicleCard key={car.id} car={car} onView={onView} />)}
+      {reply.vehicles.slice(0, count).map(car => <VehicleCard key={car.id} car={car} onView={onView}
+        reasons={reply.recommendations?.find(recommendation => recommendation.id === car.id)?.reasons} />)}
       {total > 4 && (
         <div className="chat-car-pagination">
           <span role="status">{count} of {total} vehicles shown</span>
@@ -210,9 +211,16 @@ export default function AssistantChat() {
   if (!isPublic) return null;
 
   const latest = turns[turns.length - 1]?.reply;
+  const compareRecommendations = latest && {
+    en: ['Compare first two', 'Compare the first two'],
+    si: ['මුල් වාහන දෙක සසඳන්න', 'මුල් වාහන දෙක සසඳන්න'],
+    singlish: ['Palaweni dekama compare karanna', 'Compare palaweni dekama'],
+    mixed: ['මුල් දෙක compare කරන්න', 'මුල් දෙක compare කරන්න'],
+  }[latest.language];
   const followUps = latest && !latest.clarificationRequired && latest.vehicles.length > 0
     ? latest.vehicles.length > 1
-      ? [['Compare vehicles', 'Compare these vehicles'], ['Lowest mileage', 'Which has the lowest mileage?']]
+      ? [latest.recommendations && compareRecommendations ? compareRecommendations : ['Compare vehicles', 'Compare these vehicles'],
+        ['Lowest mileage', 'Which has the lowest mileage?']]
       : [['More details', 'Show more details'], ['Lower budget', 'Show cheaper vehicles']]
     : [];
   return (
@@ -278,6 +286,10 @@ export default function AssistantChat() {
                       <p className="chat-message chat-reply">
                         <span className="sr-only">{turn.reply.clarificationRequired ? 'Assistant clarification: ' : 'Assistant: '}</span>{turn.reply.message}
                       </p>
+                      {turn.reply.handover && <Link to="/#contact" onClick={close} className="chat-car-link">
+                        {{ en: 'Contact the dealership', si: 'අලෙවි ආයතනය අමතන්න',
+                          singlish: 'Dealership ekata contact karanna', mixed: 'Dealership එක අමතන්න' }[turn.reply.language]}
+                      </Link>}
                       <VehicleRecommendations reply={turn.reply} onView={close} />
                     </div>
                   )}
