@@ -50,19 +50,20 @@ try {
     } catch (JsonException) {
         assistantError(400, 'invalid_json', 'Send valid UTF-8 JSON.');
     }
-    if (!$input instanceof stdClass || array_keys(get_object_vars($input)) !== ['message']
+    $reset = $input instanceof stdClass && get_object_vars($input) === ['action' => 'reset'];
+    if (!$reset && (!$input instanceof stdClass || array_keys(get_object_vars($input)) !== ['message']
         || !is_string($input->message) || preg_match('/[^\s\p{C}]/u', $input->message) !== 1
-        || mb_strlen($input->message, 'UTF-8') > $config['maxInputLength']) {
+        || mb_strlen($input->message, 'UTF-8') > $config['maxInputLength'])) {
         assistantError(422, 'invalid_message', 'Send a non-empty message within the configured length limit.');
     }
     // A private local test router may inject an adapter in PHP scope. HTTP inputs cannot.
     if (getenv('AUTOMOBILE_LOCAL_API') !== '1' || !in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)) {
         assistantError(501, 'chat_not_implemented', 'Chat is unavailable in this environment.');
     }
-    if (!(($assistantProvider ?? null) instanceof AssistantProvider) && $config['provider'] === 'gemini') {
+    if (!$reset && !(($assistantProvider ?? null) instanceof AssistantProvider) && $config['provider'] === 'gemini') {
         $assistantProvider = GeminiProvider::fromConfig($config, getenv('AI_GEMINI_TRACE_TOOLS') === '1');
     }
-    if (!(($assistantProvider ?? null) instanceof AssistantProvider)) {
+    if (!$reset && !(($assistantProvider ?? null) instanceof AssistantProvider)) {
         assistantError(501, 'chat_not_implemented', 'Chat is unavailable in this release.');
     }
     $deadline = $started + $config['timeout'] * 1_000_000_000;
@@ -78,7 +79,16 @@ try {
     }
     try {
         $now = time();
+        if ($reset) {
+            unset($_SESSION['assistantState'], $_SESSION['assistantTouchedAt']);
+            session_write_close();
+            http_response_code(204);
+            exit;
+        }
         if (($_SESSION['assistantTouchedAt'] ?? 0) <= $now - 900) {
+            if (isset($_SESSION['assistantState'])) {
+                header('X-Assistant-Session-Reset: expired');
+            }
             unset($_SESSION['assistantState']);
         }
         $requests = array_values(array_filter($_SESSION['assistantRequests'] ?? [], fn (int $time) => $time > $now - 60));

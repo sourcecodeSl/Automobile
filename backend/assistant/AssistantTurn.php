@@ -5,10 +5,33 @@ require_once __DIR__ . '/LkrPrice.php';
 
 final class AssistantTurn
 {
-    public static function mentionsCondition(string $message): bool
+    public static function startsNewSearch(string $message): bool
     {
-        return preg_match('/\b(?:brand[ -]new|used|unregistered|reconditioned|pre[ -]owned|condition|aluth|parana|register karapu nathi)\b|අලුත්|පාවිච්චි|තත්ත්ව|ලියාපදිංචි\s+නොකළ/iu',
-            $message) === 1;
+        if (preg_match('/\b(?:not|never|don.t|do not)\s+(?:start|reset|clear)\b/iu', $message)) {
+            return false;
+        }
+        return preg_match('/\b(?:start over|reset (?:my |the )?search|clear all filters|new search)\b|අලුතින්\s+හොයමු/iu', $message) === 1;
+    }
+
+    public static function priceRemovals(string $message): array
+    {
+        if (preg_match('/\b(?:not|never|don.t|do not)\s+(?:remove|clear|drop|forget|ignore|replace|reset)\b/iu', $message)) {
+            return [];
+        }
+        $action = '(?:remove|clear|drop|forget|ignore|replace|reset)\s+(?:(?:the|my)\s+)?';
+        if (self::startsNewSearch($message)
+            || preg_match("~\\b{$action}(?:budget|price (?:filter|range|limit))\\b|\\bno budget(?: limit)?(?=\\s*(?:[.,;!?]|$)|\\s+please\\b)"
+                . "|\\b(?:any price|unlimited budget|budget\\s+epa)\\b|මිල\\s+සීමාව\\s+අයින්~iu", $message)) {
+            return ['min_price', 'max_price'];
+        }
+        $removed = [];
+        foreach (['min_price' => 'min(?:imum)?|lower', 'max_price' => 'max(?:imum)?|upper'] as $field => $bound) {
+            if (preg_match("~\\b{$action}(?:$bound)\\s+price(?:\\s+(?:bound|limit))?\\b"
+                . "|\\bno\\s+(?:$bound)\\s+price(?:\\s+(?:bound|limit))?(?=\\s*(?:[.,;!?]|$)|\\s+please\\b)~iu", $message)) {
+                $removed[] = $field;
+            }
+        }
+        return $removed;
     }
 
     public static function localKind(string $message): ?string
@@ -38,11 +61,8 @@ final class AssistantTurn
 
     public static function allowsFilterRemoval(string $message, string $field, mixed $current = null): bool
     {
-        if (preg_match('/\b(?:start over|reset (?:my |the )?search|clear all filters|new search)\b|අලුතින්\s+හොයමු/iu', $message)) {
+        if (self::startsNewSearch($message)) {
             return true;
-        }
-        if (!preg_match('/\b(?:any|remove|clear|drop|forget|without|no|doesn.t matter|whatever|unlimited|onama|epa)\b|ඕනෑම|අයින්|අදාළ\s+නැහැ/iu', $message)) {
-            return false;
         }
         $subject = match ($field) {
             'min_price', 'max_price' => 'budget|price|amount|මිල|බජට්',
@@ -60,7 +80,75 @@ final class AssistantTurn
         if (is_string($current) && in_array($field, ['make', 'model'], true)) {
             $subject .= '|' . preg_quote($current, '~');
         }
-        return preg_match("~(?:$subject)~iu", $message) === 1;
+        return preg_match("~(?:\\b(?:remove|clear|drop|forget|without|any|no|whatever|onama)\\s+(?:(?:the|my)\\s+)?(?:$subject)\\b|"
+            . "(?:$subject)\\s+(?:doesn.t matter|epa|අයින්|අදාළ\\s+නැහැ)|ඕනෑම\\s+(?:$subject))~iu", $message) === 1;
+    }
+
+    public static function supportsFilter(string $message, string $field, mixed $value): bool
+    {
+        if (is_int($value)) {
+            return self::supportsNumberFilter($message, $field, $value);
+        }
+        if (!is_string($value) || trim($value) === '' || strlen($value) > 160) {
+            return false;
+        }
+        $label = preg_quote(trim($value), '~');
+        $aliases = match (strtolower($value)) {
+            'toyota' => 'ටොයෝටා', 'nissan' => 'නිසාන්', 'honda' => 'හොන්ඩා', 'suzuki' => 'සුසුකි',
+            'wagon r' => 'වැගන්\s+ආර්', 'aqua' => 'ඇක්වා',
+            'automatic' => 'auto|ඔටෝ|ස්වයංක්‍රීය', 'manual' => 'මැනුවල්|අතින්',
+            'hybrid' => 'හයිබ්‍රිඩ්|හයිබ්රිඩ්', 'electric' => 'විදුලි\p{L}*|ev',
+            'petrol' => 'පෙට්‍රල්|පෙට්රල්', 'diesel' => 'ඩීසල්',
+            'blue' => 'nil|නිල්', 'red' => 'rathu|රතු', 'white' => 'sudu|සුදු', 'black' => 'kalu|කළු',
+            'unregistered' => 'register karapu nathi|ලියාපදිංචි\s+නොකළ',
+            'brand new' => 'aluth|අලුත්', 'used' => 'parana|පාවිච්චි',
+            default => '(?!)',
+        };
+        $pattern = "(?<![\\p{L}\\p{N}])(?:$label(?:s)?|$aliases)(?![\\p{L}\\p{N}])";
+        if (preg_match("~\\b(?:not|no|without|except)\\s+(?:an?\\s+)?$pattern~iu", $message)) {
+            return false;
+        }
+        if (preg_match("~$pattern~iu", $message)) {
+            return true;
+        }
+        if (in_array($field, ['make', 'model'], true) && preg_match('/^[a-z][a-z0-9 -]*$/iD', $value)) {
+            $collapse = static fn (string $text): string => preg_replace('/([a-z])\1+/i', '$1', strtolower($text));
+            $collapsedPattern = '(?<![a-z0-9])' . preg_quote($collapse($value), '~') . '(?![a-z0-9])';
+            $collapsedMessage = $collapse($message);
+            return preg_match("~$collapsedPattern~", $collapsedMessage) === 1
+                && preg_match("~\\b(?:not|no|without|except)\\s+(?:an?\\s+)?$collapsedPattern~", $collapsedMessage) !== 1;
+        }
+        return false;
+    }
+
+    private static function supportsNumberFilter(string $message, string $field, int $value): bool
+    {
+        if ($value < 0 || $value > 2147483647) {
+            return false;
+        }
+        $message = preg_replace('/(?<=\d),(?=\d{3}\b)/', '', $message);
+        $number = "(?<![\\d.,-])$value(?!\\d|[.,]\\d)";
+        if ($field === 'engine_cc') {
+            return preg_match("~$number\\s*(?:cc\\b|සීසී)|(?:\\bcc|සීසී)\\s*$number~iu", $message) === 1;
+        }
+        if ($field === 'max_mileage') {
+            if (preg_match('/\b(?:above|over|more than|at least)\s+[0-9]+\s*(?:km\b|කිලෝමීටර්)/iu', $message)) {
+                return false;
+            }
+            return preg_match("~$number\\s*(?:km\\b|කිලෝමීටර්)|(?:\\bmileage|කිලෝමීටර්|ධාවන\\s+දුර)\\s*$number~iu", $message) === 1;
+        }
+        $number .= '(?!\s*(?:km\b|cc\b|LKR\b|rupees?|lakhs?|laks?|million|ලක්ෂ|මිලියන|රුපියල්))';
+        $strictBefore = $value + 1;
+        $strictAfter = $value - 1;
+        return match ($field) {
+            'min_year' => preg_match("~\\b(?:from|since|at least)\\s+$number|$number\\s*(?:onward|idan|ඉඳන්|සිට|to\\s+20\\d{2})"
+                . "|\\bafter\\s+$strictAfter\\b|\\b$strictAfter\\s*(?:ට|න්|ta)?\\s*(?:පස්සේ|passe)~iu", $message) === 1,
+            'max_year' => preg_match("~(?:\\b(?:up to|through|to)|දක්වා)\\s+$number|$number\\s*(?:wenakan|දක්වා)"
+                . "|\\bbefore\\s+$strictBefore\\b~iu", $message) === 1,
+            'year' => preg_match("~$number~iu", $message) === 1
+                && !preg_match('/\b(?:from|since|after|before|between|onward|idan|wenakan)\b|\b[0-9]{4}\s+to\s+[0-9]{4}\b|පස්සේ|ඉඳන්|සිට|දක්වා/iu', $message),
+            default => false,
+        };
     }
 
     public static function language(string $message, ?string $previous): ?string
@@ -89,6 +177,10 @@ final class AssistantTurn
     /** Parse supported explicit bounds and detect unitless numbers in monetary positions. */
     public static function budget(string $message, ?string $previousUnit, bool $awaitingUnit = false): array
     {
+        $change = '\b(?:increase|raise|reduce|lower|change|update|set|replace)\s+(?:(?:the|my)\s+)?budget\b';
+        if (preg_match("~$change\\s+by\\b~iu", $message)) {
+            return ['clarify' => true];
+        }
         $message = preg_replace('/\bten\s+million\b/i', '10 million', $message);
         $number = '(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?';
         $scale = 'millions?|m|lakhs?|laks?|lakshas?|crores?|koti|[ලl]ක්ෂ|මිලියන|කෝටි';
@@ -120,7 +212,7 @@ final class AssistantTurn
                 };
             }
             try {
-                if (count($amounts) === 2 && preg_match('/\bbetween\b|අතර|\bathara\b/iu', $message)) {
+                if (count($amounts) === 2 && preg_match('/\bbetween\b|අතර|\bathara\b|\bidan\b.+\bwenakan\b/iu', $message)) {
                     $bounds = ['min_price' => LkrPrice::format($amounts[0][0]), 'max_price' => LkrPrice::format($amounts[1][0])];
                     if ($amounts[0][0] > $amounts[1][0]) {
                         return ['clarify' => true];
@@ -154,7 +246,7 @@ final class AssistantTurn
             } catch (InvalidArgumentException) {
                 return ['clarify' => true];
             }
-            return ['bounds' => $bounds, 'unit' => $unit];
+            return $bounds === [] ? ['clarify' => true] : ['bounds' => $bounds, 'unit' => $unit];
         }
         $amount = "($number)(?![0-9]|[.,][0-9]|\\s*(?:km\\b|cc\\b|miles?\\b|years?\\b|manufactured\\b|model year\\b|මාදිලිය|වසර))";
         $prefix = '(?:budget|බජට්|වියදම්\s*සීමාව)(?:\s+(?:is|of|eka|එක|to|at))?\s*[:=]?\s*|\b(?:under|below|above|up to|less than|more than|at least|at most|i have(?: around)?)\s+';
@@ -174,6 +266,6 @@ final class AssistantTurn
             }
             return ['clarify' => true];
         }
-        return [];
+        return preg_match("~$change~iu", $message) ? ['clarify' => true] : [];
     }
 }

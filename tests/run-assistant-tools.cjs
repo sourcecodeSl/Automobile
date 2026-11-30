@@ -67,6 +67,10 @@ try {
   mysql(`GRANT SELECT ON ${database}.assistant_public_vehicles TO '${reader}'@'127.0.0.1';
     GRANT SELECT ON ${database}.assistant_public_images TO '${reader}'@'127.0.0.1';`)
   runPhp('baseline')
+  if (process.argv.includes('--budget-audit') || process.argv.includes('--budget-protection')) {
+    runPhp(process.argv.includes('--budget-protection') ? 'budget-protection' : 'budget-audit', 'tests/assistant-budget-audit.php')
+    return
+  }
   if (process.argv.includes('--conversation')) runPhp('baseline', 'tests/assistant-conversation.php')
   if (process.argv.includes('--live-gemini')) {
     runPhp('live', 'tests/assistant-gemini-live.php')

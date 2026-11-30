@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
 import Swal from 'sweetalert2';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { Car, ShieldCheck, Star, Phone, Mail, MapPin, ArrowRight, Gauge, CheckCircle, Ship, Award, Users, Search, RefreshCw, Layers, ChevronLeft, ChevronRight, X, Calculator, Fuel, Calendar, Cog, Images, Palette, CarFront } from 'lucide-react';
 import { useDataStore, toast } from '@/store';
 import type { SaleVehicle } from '@/types';
+import { formatExactPrice, type Vehicle } from '@/components/assistant/api';
 
 const imageUrl = (path: string) => `/backend/api/image.php?path=${encodeURIComponent(path)}`;
 const formatSalePrice = (n: number) => `LKR ${Math.round(n).toLocaleString('en-LK')}`;
@@ -22,6 +23,7 @@ const DEFAULT_HERO_SLIDES = [
 
 export default function Landing() {
   const navigate = useNavigate();
+  const { hash } = useLocation();
   const { vehicleModels, makeModels } = useDataStore();
 
   // Loading / Preloader State
@@ -157,6 +159,7 @@ export default function Landing() {
   // "Vehicles For Sale" listings — managed from the admin Vehicles For Sale page
   const [saleVehicles, setSaleVehicles] = useState<SaleVehicle[]>([]);
   const [openVehicle, setOpenVehicle] = useState<SaleVehicle | null>(null);
+  const [demoDetail, setDemoDetail] = useState<Vehicle | null>(null);
   const [photoIdx, setPhotoIdx] = useState(0);
   useEffect(() => {
     let active = true;
@@ -171,6 +174,49 @@ export default function Landing() {
       .catch(() => { /* section simply stays hidden */ });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    const match = /^#vehicle-([1-9][0-9]{0,9})$/.exec(hash);
+    if (!match) return;
+    const id = Number(match[1]);
+    if (import.meta.env.DEV && import.meta.env.VITE_ASSISTANT_MOCK === '1') {
+      let active = true;
+      void import('@/components/assistant/mock').then(({ mockVehicle }) => {
+        const car = mockVehicle(id);
+        if (active && car) {
+          setDemoDetail(car);
+          navigate('/#for-sale', { replace: true, preventScrollReset: true });
+        }
+      });
+      return () => { active = false; };
+    }
+    const controller = new AbortController();
+    const unavailable = () => {
+      toast.info('This listing is no longer available to view.');
+      navigate('/#for-sale', { replace: true, preventScrollReset: true });
+    };
+    void fetch('/backend/api/sale_vehicles.php', { cache: 'no-store', signal: controller.signal })
+      .then(response => response.ok ? response.json() : [])
+      .then(rows => {
+        if (controller.signal.aborted) return;
+        const car = Array.isArray(rows) ? rows.find(row => Number(row.id) === id && row.status === 'available') : null;
+        if (!car) { unavailable(); return; }
+        setPhotoIdx(0);
+        setOpenVehicle(car);
+        navigate('/#for-sale', { replace: true, preventScrollReset: true });
+      })
+      .catch(() => { if (!controller.signal.aborted) unavailable(); });
+    return () => controller.abort();
+  }, [hash, navigate]);
+
+  useEffect(() => {
+    if (!demoDetail) return;
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setDemoDetail(null);
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [demoDetail]);
 
   const vehiclePhotos = openVehicle
     ? [openVehicle.coverPath, ...openVehicle.images.map((i) => i.filePath)].map(imageUrl)
@@ -723,6 +769,21 @@ export default function Landing() {
       )}
 
       {/* Vehicle details popup with photo gallery */}
+      {import.meta.env.DEV && demoDetail && (
+        <div className="fixed inset-0 z-[110] grid place-items-center bg-slate-950/70 p-3" onClick={() => setDemoDetail(null)}>
+          <section className="max-h-[90dvh] w-full max-w-md overflow-auto rounded-3xl bg-white p-6 shadow-2xl"
+            role="dialog" aria-labelledby="demo-vehicle-title" onClick={event => event.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div><p className="text-sm font-semibold text-amber-900">Synthetic listing</p>
+                <h2 id="demo-vehicle-title" className="text-xl font-bold">{demoDetail.title}</h2></div>
+              <button autoFocus type="button" className="rounded-lg p-2" aria-label="Close vehicle details" onClick={() => setDemoDetail(null)}><X size={20} /></button>
+            </div>
+            <p className="mt-3 font-bold text-brand-700">{formatExactPrice(demoDetail.price)}</p>
+            <p className="mt-2 text-sm text-slate-700">{[demoDetail.year, demoDetail.fuel_type, demoDetail.transmission,
+              demoDetail.mileage == null ? null : `${demoDetail.mileage.toLocaleString('en-LK')} km`].filter(value => value != null).join(' · ')}</p>
+          </section>
+        </div>
+      )}
       {openVehicle && (
         <div
           className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-6 bg-slate-950/70 backdrop-blur-sm"
@@ -1398,7 +1459,6 @@ export default function Landing() {
                   { href: '#services', label: 'Brokerage Services' },
                   { href: '#trust', label: 'Why Choose Us' },
                   { href: '#about', label: 'Our Legacy' },
-                  { href: '/tax-calculation', label: 'Vehicle Tax Calculator' },
                 ].map((link) => (
                   <li key={link.href}>
                     <a href={link.href} className="group inline-flex items-center gap-2 hover:text-white hover:translate-x-1 transition-all duration-300">
@@ -1407,6 +1467,12 @@ export default function Landing() {
                     </a>
                   </li>
                 ))}
+                <li>
+                  <Link to="/tax-calculation" className="group inline-flex items-center gap-2 hover:text-white hover:translate-x-1 transition-all duration-300">
+                    <span className="w-1.5 h-1.5 rounded-full bg-brand-400 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+                    <span className="fx-underline">Vehicle Tax Calculator</span>
+                  </Link>
+                </li>
               </ul>
             </div>
 

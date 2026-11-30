@@ -42,7 +42,7 @@ Once a live run is authorized, use the private PowerShell session that already h
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\local-php.ps1 -EvaluateDay5 All
 ```
 
-If the workflow stops on quota, resume with the same command in a permitted quota window. Completed groups and case rows are reused. A provider interruption or critical error also stops the workflow. The shared evaluator lock covers the full execution, including transitions between groups. Each group retains its own checkpoints, batch summaries and final report. The consolidated report appends to `.local-dev/gemini-eval-day5-v1-<model>-consolidated.jsonl` on completion or safe stop, with the next group and case recorded where available. The 95% decision uses a complete Group B. Results for pending groups and the stronger-model recommendation remain provisional.
+If the workflow stops on quota, resume with the same command in a permitted quota window. Completed groups and case rows are reused within one configuration version. A provider interruption or critical error also stops the workflow. The shared evaluator lock covers the full execution, including transitions between groups. Each group retains its own checkpoints, batch summaries and final report. The consolidated report appends to `.local-dev/gemini-eval-day5-v2-<model>-consolidated.jsonl` on completion or safe stop, with the next group and case recorded where available. The 95% decision uses a complete Group B. Results for pending groups and the stronger-model recommendation remain provisional.
 
 The full workflow schedules 179 scored cases, with a worst-case 895 requests before the margin. It may span quota windows. Group-specific commands are also available.
 
@@ -52,7 +52,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\local-php.ps1 
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\local-php.ps1 -EvaluateDay5 C
 ```
 
-Group A selects the 29 failed cases from the saved original checkpoint, B uses all 90 original cases, and C uses the separate 60 challenges. Each invocation automatically progresses through paced batches, appends per-case checkpoints, and stops on provider interruption or insufficient headroom. A shared evaluator lock prevents concurrent runs. The model, group and configuration fingerprint are stored in separate `.local-dev/gemini-eval-day5-v1-*` checkpoint and report files. Resume with the same command and settings. If code or fixture contents change during a group, the runner rejects appending to the previous configuration. Reports for A and B include a same-case Day 4 comparison.
+Group A selects the 29 failed cases from the saved original checkpoint, B uses all 90 original cases, and C uses the separate 60 challenges. Each invocation automatically progresses through paced batches, appends per-case checkpoints, and stops on provider interruption or insufficient headroom. A shared evaluator lock prevents concurrent runs. The model, group and configuration fingerprint are stored in separate `.local-dev/gemini-eval-day5-v2-*` checkpoint and report files. Resume with the same command and settings. If code or fixture contents change during a group, the runner rejects appending to the previous configuration. Reports for A and B include a same-case Day 4 comparison.
+
+The authoritative budget and filter correction starts v2. The v1 run paused at 11/29 Group A cases and remains archived under `.local-dev/gemini-eval-day5-v1-*`. On the corrected application, rerun all 29 Group A cases for a comparable recovery score, then run all 90 original cases under Group B. The workflow reuses the shared request ledger. Historical case results are never imported into v2. Live evaluation still requires authorization and an approved quota window.
+
+Run the 23-case audit with `node tests/run-assistant-tools.cjs --budget-audit` and the additional SQL-backed protection cases with `node tests/run-assistant-tools.cjs --budget-protection`. For the existing local non-mock Vite site on port 5173, `node tests/assistant-http.cjs --budget --browser` checks that rendered cards agree with PHP responses backed by MySQL. These tests do not call Gemini.
 
 | Group | Cases | Upper bound on requests | With safety margin |
 |---|---:|---:|---:|

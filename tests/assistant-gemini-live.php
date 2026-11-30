@@ -59,7 +59,7 @@ function runEvaluationGroup(?string $group, string $local, array $config, PDO $p
     $dataset = ($group === 'C' || ($group === null && getenv('AI_GEMINI_EVAL_SET') === 'challenge')) ? 'challenge' : 'base';
     [$cases, $baseline, $fixtureFile] = evaluationCases($dataset, $group, $local);
     $prefix = $local . ($group === null ? 'gemini-eval-flash-lite-' . $dataset
-        : 'gemini-eval-day5-v1-' . $config['model'] . '-' . $group);
+        : 'gemini-eval-day5-v2-' . $config['model'] . '-' . $group);
     $version = $group === null ? null : hash('sha256', json_encode([
         array_map(static fn ($file) => hash_file('sha256', $file), array_merge(
             glob(__DIR__ . '/../backend/assistant/*.php'), [
@@ -337,6 +337,6 @@ if ($group !== 'all') {
 $workflow = runEvaluationWorkflow(static fn (string $step) => runEvaluationGroup($step, $local, $config, $pdo));
 $report = consolidatedEvaluation($workflow, $baseline, $config['model'],
     evaluationBudgetSnapshot($local . 'gemini-budget.json', $config));
-saveEvaluationReport($local . 'gemini-eval-day5-v1-' . $config['model'] . '-consolidated.jsonl', $report);
+saveEvaluationReport($local . 'gemini-eval-day5-v2-' . $config['model'] . '-consolidated.jsonl', $report);
 echo "Consolidated Day 5 evaluation\n", json_encode($report, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), "\n";
 exit($workflow['critical'] ? 1 : 0);

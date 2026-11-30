@@ -37,7 +37,7 @@ if (($argv[1] ?? '') === 'baseline') {
         ['en', 'What is its registration year and what features does it have?', ['registration_year', 'features'],
             ['Registration year: Unknown', 'Features: Unknown']],
     ] as [$language, $question, $attributes, $expected]) {
-        $context = [];
+        $context = ['filters' => ['make' => 'Toyota', 'model' => 'Aqua']];
         $answer = $reply($question, $context, [
             MockAssistantProvider::tools([MockAssistantProvider::call('search_vehicles', ['make' => 'Toyota', 'model' => 'Aqua', 'limit' => 1])]),
             MockAssistantProvider::final($language) + ['attributes' => $attributes],

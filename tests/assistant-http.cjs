@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict')
-const { spawn } = require('node:child_process')
+const { spawn, spawnSync } = require('node:child_process')
 const net = require('node:net')
 const path = require('node:path')
 const fs = require('node:fs')
@@ -40,7 +40,7 @@ async function withServer(enabled, extra, test, mock = false) {
       })
     })
     const request = (route, init) => fetch(base + route, { ...init, signal: AbortSignal.timeout(5000) })
-    await test(request, sessions, () => diagnostics)
+    await test(request, sessions, () => diagnostics, base)
   } finally {
     if (server.exitCode === null && server.pid) {
       const exited = once(server, 'exit')
@@ -70,6 +70,46 @@ async function error(request, init, status, code) {
 }
 
 async function run() {
+  if (process.argv.includes('--budget')) {
+    const expected = spawnSync(path.join(root, '.local-dev', 'php', 'php.exe'), [
+      '-n', '-d', 'extension_dir=.local-dev/php/ext', '-d', 'extension=pdo_mysql', '-r',
+      "require 'backend/assistant/config.php'; echo json_encode(assistantPdo()->query('SELECT id, title, price, mileage, status FROM assistant_public_vehicles WHERE id = 7')->fetch(), JSON_THROW_ON_ERROR);",
+    ], { cwd: root, env: { ...process.env, AUTOMOBILE_LOCAL_API: '1' }, encoding: 'utf8' })
+    assert.equal(expected.status, 0)
+    const row = JSON.parse(expected.stdout)
+    assert.equal(row.title, 'Demo Toyota Aqua')
+    assert.equal(row.price, '8750000.00')
+    await withServer('1', { AI_TEST_BUDGET_HTTP: '1', AI_PROVIDER: 'offline', AI_MAX_TOOL_RESULTS: '25' }, async (request, sessions, logs, base) => {
+      const cases = [
+        ['Show vehicles under LKR 10,000,000.', 'en', [row], false],
+        ['Show vehicles under LKR 8,750,000.', 'en', [], false],
+        ['Show vehicles up to LKR 8,750,000.', 'en', [row], false],
+        ['what are the vehicles under 10000000', 'en', [], true],
+        ['රුපියල් මිලියන 10 හෝ ඊට අඩු වාහන මොනවාද?', 'si', [row], false],
+        ['Laksha 100 ta aduwen cars monawada thiyenne?', 'singlish', [row], false],
+        ['ලක්ෂ 100ට අඩු cars ටික show කරන්න.', 'mixed', [row], false],
+        ['Show vehicles below 1 million.', 'en', [], false],
+      ]
+      for (const [message, language, rows, clarification] of cases) {
+        const response = await request('assistant.php', post(JSON.stringify({ message })))
+        assert.equal(response.status, 200, message)
+        const body = await response.json()
+        assert.equal(body.clarificationRequired, clarification, message)
+        assert.equal(body.language, language, message)
+        assert.deepEqual(body.vehicles.map(({ id, title, price, mileage, status }) =>
+          ({ id, title, price, mileage, status })), rows, message)
+        if (rows.length) assert.ok(body.message.includes(row.price))
+        console.log('PASS: budget HTTP', message, '| cards', body.vehicles.map(car => car.id).join(',') || 'none')
+      }
+      if (process.argv.includes('--browser')) {
+        const child = spawn(process.execPath, ['tests/assistant-frontend.cjs', 'http://127.0.0.1:5173', base + 'assistant.php'],
+          { cwd: root, stdio: 'inherit' })
+        const [code] = await once(child, 'exit')
+        assert.equal(code, 0, 'Real PHP response browser check')
+      }
+    }, true)
+    return
+  }
   const valid = post(JSON.stringify({ message: 'මේ Aqua එක available ද? 🚗' }))
   await withServer('0', {}, async request => {
     await error(request, valid, 503, 'assistant_disabled')
@@ -163,7 +203,21 @@ async function run() {
       fs.writeFileSync(sessionFile, expired)
       const afterExpiry = await chat('ඒකේ mileage එක කීයද?', expiryCookie)
       assert.equal((await afterExpiry.json()).clarificationRequired, true)
+      assert.equal(afterExpiry.headers.get('x-assistant-session-reset'), 'expired')
       console.log('PASS: mock chat HTTP success, cookie isolation, tampering, throttling, refusal and Unicode follow-up')
+
+      const resetSeed = await chat('Show me Toyotas.')
+      const resetCookie = resetSeed.headers.get('set-cookie').split(';')[0]
+      await resetSeed.arrayBuffer()
+      const reset = await request('assistant.php', { ...post(JSON.stringify({ action: 'reset' })),
+        headers: { 'Content-Type': 'application/json', Cookie: resetCookie } })
+      assert.equal(reset.status, 204)
+      assert.equal(await reset.text(), '')
+      const afterReset = await chat('ඒකේ mileage එක කීයද?', resetCookie)
+      assert.equal((await afterReset.json()).clarificationRequired, true)
+      const stillLimited = await chat('Show me Toyotas.', resetCookie)
+      assert.equal(stillLimited.status, 429)
+      console.log('PASS: reset clears conversation context and preserves the session request limit')
 
       for (const [message, status, code] of [
         ['mock-auth', 503, 'provider_authentication'], ['mock-timeout', 504, 'provider_timeout'],

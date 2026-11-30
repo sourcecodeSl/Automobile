@@ -20,6 +20,7 @@ import VehiclesForSale from '@/pages/VehiclesForSale';
 import FeedbackManage from '@/pages/FeedbackManage';
 import TaxCalculation from '@/pages/TaxCalculation';
 import { useDataStore, toast } from '@/store';
+import AssistantChat from '@/components/assistant/AssistantChat';
 
 /**
  * Strict authentication guard for the admin panel.
@@ -102,6 +103,7 @@ export default function App() {
         {/* Fallback */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      <AssistantChat />
     </BrowserRouter>
   );
 }

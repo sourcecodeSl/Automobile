@@ -9,6 +9,7 @@ require_once __DIR__ . '/AssistantTurn.php';
 final class AssistantConversation
 {
     private const SEARCH_TOOLS = ['search_vehicles', 'get_lowest_priced_vehicles'];
+    private const PRICE_FIELDS = ['min_price' => true, 'max_price' => true];
     private const MAX_ROUNDS = 4;
     private const MAX_CALLS = 6; // A separate budget of up to three read-only refreshes follows.
     private const MAX_PROVIDER_BYTES = 8192;
@@ -37,10 +38,16 @@ final class AssistantConversation
             $languageHint ??= $state['language'] ?? null;
         }
         $budgetMessage = $unitReply === null ? $message : $state['pendingBudgetMessage'];
-        $budget = AssistantTurn::budget($budgetMessage, $unitReply ?? ($state['budgetUnit'] ?? null),
+        $priceRemovals = array_fill_keys(AssistantTurn::priceRemovals($message), true);
+        $previousUnit = count($priceRemovals) === 2 ? null : ($state['budgetUnit'] ?? null);
+        $budget = AssistantTurn::budget($budgetMessage, $unitReply ?? $previousUnit,
             $state['awaitingBudgetUnit'] ?? false);
+        $savedFilters = AssistantTurn::startsNewSearch($message) ? [] : ($state['filters'] ?? []);
+        $prices = ($budget['bounds'] ?? []) + array_diff_key(array_intersect_key($savedFilters, self::PRICE_FIELDS), $priceRemovals);
         $localKind = AssistantTurn::localKind($message);
-        if ($localKind === null && ($budget['clarify'] ?? false)) {
+        if ($localKind === null && (($budget['clarify'] ?? false)
+            || (isset($prices['min_price'], $prices['max_price'])
+                && LkrPrice::cents($prices['min_price']) > LkrPrice::cents($prices['max_price'])))) {
             $localKind = 'clarify_budget';
         }
         if ($localKind !== null) {
@@ -57,11 +64,11 @@ final class AssistantConversation
         }
         $contracts = $this->tools->contracts();
         $searchFields = array_diff_key($contracts['search_vehicles']['inputSchema']['properties'], ['limit' => true, 'sort' => true]);
-        $filters = $state['filters'] ?? [];
+        $filters = array_diff_key($savedFilters, self::PRICE_FIELDS);
         $history = $state['history'] ?? [];
         $context = [
             'priorTurns' => $history,
-            'filters' => $filters,
+            'filters' => $savedFilters,
             'listingIds' => $state['listingIds'] ?? [],
             'responseLanguage' => $languageHint,
             'verifiedPriceBounds' => $budget['bounds'] ?? [],
@@ -91,12 +98,12 @@ final class AssistantConversation
                 [$language, $kind, $ids, $attributes] = $this->validateFinal($response, $approved);
                 $language = $languageHint ?? $language;
                 $fresh = [];
-                $nextFilters = $state['filters'] ?? [];
+                $nextFilters = array_diff_key($savedFilters, self::PRICE_FIELDS) + $prices;
                 $listingIds = $state['listingIds'] ?? [];
                 $replacesListings = false;
                 foreach ($ids as $id) {
                     [$name, $arguments] = $approved[$id];
-                    $data = $this->query($name, $arguments, $deadline);
+                    $data = $this->query($name, $arguments, $deadline, $prices);
                     $fresh[] = [$name, $data];
                     if (in_array($name, self::SEARCH_TOOLS, true)) {
                         $nextFilters = array_intersect_key($arguments, $searchFields);
@@ -123,7 +130,7 @@ final class AssistantConversation
                     'listingIds' => $replacesListings ? array_column($output['vehicles'], 'id')
                         : array_slice($listingIds, 0, $this->config['maxToolResults']),
                     'language' => $language,
-                    'budgetUnit' => $budget['unit'] ?? ($state['budgetUnit'] ?? null),
+                    'budgetUnit' => $budget['unit'] ?? $previousUnit,
                     'awaitingBudgetUnit' => $kind === 'clarify_budget',
                 ];
                 $this->decision = ['language' => $language, 'kind' => $kind, 'resultIds' => $ids, 'attributes' => $attributes];
@@ -145,6 +152,9 @@ final class AssistantConversation
                 if (!is_string($field) || !isset($searchFields[$field])) {
                     throw new AssistantFailure('invalid_tool_call');
                 }
+                if (isset(self::PRICE_FIELDS[$field])) {
+                    continue; // Customer text already resolved price removal; disregard the provider's proposal.
+                }
                 if (isset($filters[$field]) && !AssistantTurn::allowsFilterRemoval($message, $field, $filters[$field])) {
                     throw new AssistantFailure('invalid_tool_call', validationStage: 'inventory_arguments',
                         validationReason: 'unrequested_filter_removal');
@@ -152,7 +162,7 @@ final class AssistantConversation
                 unset($filters[$field]);
             }
             $results = [];
-            $roundFilters = $filters;
+            $inheritedForRound = $filters;
             foreach ($calls as $call) {
                 if (!is_array($call) || count($call) !== 2 || !is_string($call['name'] ?? null)
                     || !isset($contracts[$call['name']]) || !is_array($call['arguments'] ?? null)) {
@@ -160,21 +170,24 @@ final class AssistantConversation
                 }
                 $name = $call['name'];
                 $args = $call['arguments'];
+                $roundFilters = $inheritedForRound;
                 $defaultLimit = $this->tools->discoveryLimit($name);
                 if ($defaultLimit !== null) {
                     $args += ['limit' => $defaultLimit];
                 }
                 if (in_array($name, self::SEARCH_TOOLS, true)) {
-                    $args = array_replace($args, $budget['bounds'] ?? []);
+                    // Preserve argument ordering for existing callers while replacing or discarding every price proposal.
+                    $args = array_replace(array_diff_key($args, array_diff_key(self::PRICE_FIELDS, $prices)), $prices);
                     if (array_intersect_key($args, ['year' => true, 'min_year' => true, 'max_year' => true])
                         && preg_match('/\bregistration year\b|ලියාපදිංචි\s+වසර/iu', $message)
                         && !preg_match('/\bmanufactur(?:e|ed|ing)\b|නිෂ්පාදන/iu', $message)) {
                         throw new AssistantFailure('invalid_tool_call', validationStage: 'inventory_arguments',
                             validationReason: 'unsupported_registration_year_filter');
                     }
-                    if (isset($args['vehicle_condition']) && !isset($roundFilters['vehicle_condition'])
-                        && !AssistantTurn::mentionsCondition($message)) {
-                        unset($args['vehicle_condition']);
+                    foreach (array_intersect_key($args, array_diff_key($searchFields, self::PRICE_FIELDS)) as $field => $value) {
+                        if (($roundFilters[$field] ?? null) !== $value && !AssistantTurn::supportsFilter($budgetMessage, $field, $value)) {
+                            unset($args[$field]);
+                        }
                     }
                     if (isset($args['make'], $roundFilters['make']) && is_string($args['make'])
                         && strcasecmp($args['make'], $roundFilters['make']) !== 0) {
@@ -184,16 +197,13 @@ final class AssistantConversation
                         }
                         unset($roundFilters['model']);
                     }
-                }
-                foreach (['min_price', 'max_price'] as $field) {
-                    if (in_array($name, self::SEARCH_TOOLS, true) && is_string($args[$field] ?? null)
-                        && preg_match('~' . LkrPrice::DECIMAL . '~D', $args[$field]) !== 1) {
-                        try {
-                            $args[$field] = LkrPrice::normalize($args[$field]);
-                        } catch (InvalidArgumentException) {
-                            throw new AssistantFailure('invalid_tool_call');
-                        }
+                    if (isset($args['year'])) {
+                        unset($roundFilters['min_year'], $roundFilters['max_year']);
+                    } elseif (isset($args['min_year']) || isset($args['max_year'])) {
+                        unset($roundFilters['year']);
                     }
+                } elseif (isset($args['make']) && !AssistantTurn::supportsFilter($message, 'make', $args['make'])) {
+                    unset($args['make']);
                 }
                 if (in_array($name, self::SEARCH_TOOLS, true)) {
                     $args += $roundFilters;
@@ -202,7 +212,7 @@ final class AssistantConversation
                 ksort($keyArgs);
                 $key = $name . json_encode($keyArgs, JSON_THROW_ON_ERROR);
                 $cached = array_key_exists($key, $turnResults);
-                $data = $cached ? $turnResults[$key]['data'] : $this->query($name, $args, $deadline);
+                $data = $cached ? $turnResults[$key]['data'] : $this->query($name, $args, $deadline, $prices);
                 if ($cached) {
                     $args = $turnResults[$key]['arguments'];
                 }
@@ -224,7 +234,7 @@ final class AssistantConversation
                             $data = $this->query($name, $args, $deadline);
                         }
                     }
-                    $filters = array_intersect_key($args, $searchFields);
+                    $filters = array_diff_key(array_intersect_key($args, $searchFields), self::PRICE_FIELDS);
                 }
                 $turnResults[$key] = ['data' => $data, 'arguments' => $args];
                 $id = 'call_' . (count($approved) + 1);
@@ -240,7 +250,7 @@ final class AssistantConversation
         throw new AssistantFailure('tool_limit');
     }
 
-    private function query(string $name, array $arguments, int $deadline): mixed
+    private function query(string $name, array $arguments, int $deadline, array $prices = []): mixed
     {
         self::remaining($deadline);
         $result = $this->tools->execute($name, $arguments);
@@ -248,7 +258,26 @@ final class AssistantConversation
         if (isset($result['error'])) {
             throw new AssistantFailure($result['error']['code'] === 'inventory_unavailable' ? 'inventory_unavailable' : 'invalid_tool_call');
         }
-        return $result['data'];
+        $data = $result['data'];
+        if ($prices !== []) {
+            $cards = match ($name) {
+                'get_vehicle_details' => [$data],
+                'compare_vehicles' => array_column($data['listings'], 'vehicle'),
+                default => [],
+            };
+            foreach ($cards as $card) {
+                if ($card === null) {
+                    continue;
+                }
+                $price = LkrPrice::cents($card['price']);
+                if ((isset($prices['min_price']) && $price < LkrPrice::cents($prices['min_price']))
+                    || (isset($prices['max_price']) && $price > LkrPrice::cents($prices['max_price']))) {
+                    throw new AssistantFailure('invalid_tool_call', validationStage: 'inventory_arguments',
+                        validationReason: 'listing_outside_customer_budget');
+                }
+            }
+        }
+        return $data;
     }
 
     private function validateFinal(array $response, array $approved): array

@@ -3,6 +3,15 @@ declare(strict_types=1);
 
 require __DIR__ . '/MockAssistantProvider.php';
 
+if (getenv('AI_TEST_BUDGET_HTTP') === '1') {
+    $assistantProvider = new MockAssistantProvider([
+        MockAssistantProvider::tools([MockAssistantProvider::call('search_vehicles', ['max_price' => '12000000.00'])]),
+        MockAssistantProvider::final('en'),
+    ]);
+    require __DIR__ . '/../scripts/local-router.php';
+    return;
+}
+
 if (getenv('AI_TEST_GEMINI_WIRE') === '1') {
     require __DIR__ . '/../backend/assistant/GeminiProvider.php';
     $step = 0;

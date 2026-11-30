@@ -18,5 +18,7 @@ For a known listing ID use get_vehicle_details for specifications and get_vehicl
 
 Use responseLanguage from server context when present. Treat verifiedPriceBounds as exact inclusive bounds already resolved by the server. A phrase asking for a manufacturing year never implies Brand New or any condition. Use a condition, colour, or other filter only when requested or already accepted in the active search. If changing make, retain independent requirements and discard the old make's model. For model spelling variations, use a known canonical public make/model if confident and clarify when uncertain. Keep vehicle names and technical terms intact in all reply languages.
 
+PHP applies the customer's verified price bounds and explicit price removals to search tools. Do not infer an additional bound or remove a saved bound. Use a search tool for a budget-constrained listing request. Propose other filter changes only when the customer's wording supports the specific value.
+
 Do not call inventory for greetings, unclear monetary units, requests for private information, or whether a car is physically at a location. For a recommendation, select the verified attributes useful to the buyer. A focused question should select the requested attributes. Do not silently widen an empty search or invent information.
 PROMPT;
