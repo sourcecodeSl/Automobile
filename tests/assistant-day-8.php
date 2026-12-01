@@ -77,9 +77,9 @@ foreach ($cases as $case) {
         foreach ($output['recommendations'] ?? [] as $reason) {
             $car = $cards[$reason['id']];
             $rankedValue = match ($case['sort']) {
-                'mileage_asc' => $car['mileage'] === null ? null : $car['mileage'] . ' km',
+                'mileage_asc' => $car['mileage'] === null ? null : number_format($car['mileage']) . ' km',
                 'year_desc' => $car['year'] === null ? null : (string) $car['year'],
-                'price_asc' => 'LKR ' . $car['price'],
+                'price_asc' => 'LKR ' . LkrPrice::display($car['price']),
             };
             $assert($rankedValue === null
                 ? !str_contains(implode(' ', $reason['reasons']), ' km')
@@ -106,7 +106,7 @@ $assert($run('Show the second one', $emptyState)['clarificationRequired'], 'unkn
 $assert($run('Show me that one', $state)['clarificationRequired'], 'ambiguous contextual reference');
 $pair = ['listingIds' => [102, 107]];
 $comparison = $run('Compare the first two', $pair)['message'];
-$assert(str_contains($comparison, '8500 km') && str_contains($comparison, '2 years'), 'verified comparison differences');
+$assert(str_contains($comparison, '8,500 km') && str_contains($comparison, '2 years'), 'verified comparison differences');
 $onlyToyota = ['filters' => ['max_price' => '10000000.00', 'make' => 'Toyota', 'transmission' => 'Automatic']];
 $toyota = $run('Prefer Honda', $onlyToyota);
 $assert($toyota['vehicles'] !== [] && array_unique(array_column($toyota['vehicles'], 'make')) === ['Toyota'],

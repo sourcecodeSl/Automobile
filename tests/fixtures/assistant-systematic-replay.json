@@ -1,0 +1,14 @@
+[
+  ["Hi, mama podi economical car ekak hoyanawa", null, "budget eka keeyada"],
+  ["laksha 90ta wada wadi wenna ba", null, "LKR 9,000,000.00"],
+  ["mama maseta 1500km wage drive karanawa", null, "1,500 km"],
+  ["hybrid saha petrol dekෙන් mata hoda mokakda?", "fuel", "fuel"],
+  ["danata oyala laga mata galapena mokakda thiyenne?", "explain_recommendation", "Toyota Aqua"],
+  ["meka litre ekakata km keeyak karanawada?", null, "actual fuel economy"],
+  ["actual gana danne nathnam estimate ekak calculate karamu", null, "Estimate"],
+  ["20km per litre kiyala assume karamu", null, "Estimate"],
+  ["petrol litre eka Rs 300 kiyala hithuwoth maseta keeyak yaida?", null, "22,500.00"],
+  ["me car eka mage budget ekata wada keeyak aduda?", null, "250,000.00"],
+  ["battery eka check karanna puluwan kohomada?", "battery", "battery diagnostic report"],
+  ["hari mata meka balanna enna one", "contact_sales", "inquiry"]
+]

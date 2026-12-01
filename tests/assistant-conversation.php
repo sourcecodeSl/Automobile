@@ -31,9 +31,9 @@ $state = [];
 if (($argv[1] ?? '') === 'baseline') {
     foreach ([
         ['en', 'What year was the Aqua manufactured?', ['year', 'fuel_type'], ['2025', 'Hybrid']],
-        ['si', 'මේ වාහනයේ මිලයි ධාවනයයි කීයද?', ['price', 'mileage'], ['10000000.00', '6000 km']],
-        ['singlish', 'Aqua eke mileage eka keeyada?', ['mileage'], ['6000 km']],
-        ['mixed', 'මේ car එක automatic ද?', ['transmission', 'engine_cc'], ['Automatic', '1490 cc']],
+        ['si', 'මේ වාහනයේ මිලයි ධාවනයයි කීයද?', ['price', 'mileage'], ['10,000,000.00', '6,000 km']],
+        ['singlish', 'Aqua eke mileage eka keeyada?', ['mileage'], ['6,000 km']],
+        ['mixed', 'මේ car එක automatic ද?', ['transmission', 'engine_cc'], ['Automatic', '1,490 cc']],
         ['en', 'What is its registration year and what features does it have?', ['registration_year', 'features'],
             ['Registration year: Unknown', 'Features: Unknown']],
     ] as [$language, $question, $attributes, $expected]) {
@@ -47,7 +47,7 @@ if (($argv[1] ?? '') === 'baseline') {
             verify(str_contains($answer['message'], $fact), 'requested fact appears in reply text');
         }
         if (!in_array('price', $attributes, true)) {
-            verify(!str_contains($answer['message'], '10000000.00'), 'unrequested price omitted from text');
+            verify(!str_contains($answer['message'], '10,000,000.00'), 'unrequested price omitted from text');
         }
     }
     foreach ([['customer_name'], ['mileage', 'mileage'], ['mileage' => '38000']] as $invalid) {
@@ -69,10 +69,39 @@ if (($argv[1] ?? '') === 'baseline') {
     ]);
     verify(count($list['vehicles']) === 2, 'multiple vehicles found');
     foreach ($list['vehicles'] as $vehicle) {
-        verify(str_contains($list['message'], (string) $vehicle['mileage'] . ' km')
-            && str_contains($list['message'], 'LKR ' . $vehicle['price']), 'multi-list reply preserves requested mileage and exact price');
+        verify(str_contains($list['message'], number_format($vehicle['mileage']) . ' km')
+            && str_contains($list['message'], 'LKR ' . LkrPrice::display($vehicle['price'])), 'multi-list reply preserves requested mileage and exact price');
     }
     echo "PASS: requested attribute text across four languages, unknown facts and invalid selections\n";
+    $focusState = ['filters' => ['max_price' => '9000000.00'], 'language' => 'en'];
+    $focus = $reply('Could we talk about fuel bills?', $focusState, [
+        ['type' => 'final', 'language' => 'en', 'kind' => 'clarify_preferences', 'resultIds' => [], 'preferenceFocus' => 'fuel_economy'],
+    ]);
+    verify($focus['clarificationRequired'] && !isset($focusState['needs']['fuelSaving']), 'a model proposal is pending until confirmed');
+    $confirmed = $reply('yes', $focusState, []);
+    verify($focusState['needs']['fuelSaving'] && $focusState['filters'] === ['max_price' => '9000000.00']
+        && $confirmed['vehicles'] === [], 'confirmation applies a soft preference without changing the budget or fuel filter');
+    try {
+        $reply('Could we talk about fuel bills?', $focusState, [
+            ['type' => 'final', 'language' => 'en', 'kind' => 'clarify_preferences', 'resultIds' => [], 'preferenceFocus' => 'hybrid_only'],
+        ]);
+        throw new RuntimeException('Invalid preference proposal accepted');
+    } catch (AssistantFailure $failure) {
+        verify($failure->validationReason === 'invalid_preference_focus', 'reject a hard constraint as a model preference proposal');
+    }
+    $context = [];
+    $knowledge = $reply('What should I prioritize when inspecting an old runabout?', $context, [
+        ['type' => 'final', 'language' => 'en', 'kind' => 'guidance', 'resultIds' => [], 'guidanceTopic' => 'used'],
+    ]);
+    verify($knowledge['vehicles'] === [] && str_contains($knowledge['message'], 'independent inspection'), 'only approved general guidance is rendered');
+    try {
+        $reply('What should I prioritize when inspecting an old runabout?', $context, [
+            ['type' => 'final', 'language' => 'en', 'kind' => 'guidance', 'resultIds' => [], 'guidanceTopic' => 'unverified costs'],
+        ]);
+        throw new RuntimeException('Invalid advisory topic accepted');
+    } catch (AssistantFailure $failure) {
+        verify($failure->validationReason === 'invalid_guidance_topic', 'reject unapproved advisory guidance');
+    }
 
     $context = [];
     $clarification = $reply('Mage budget eka 100.', $context, []);
@@ -108,7 +137,7 @@ if (($argv[1] ?? '') === 'baseline') {
         MockAssistantProvider::tools([MockAssistantProvider::call('search_vehicles', ['fuel_type' => 'Electric'])]),
         MockAssistantProvider::final('si') + ['attributes' => ['fuel_type']],
     ]);
-    verify($electric['language'] === 'mixed' && str_contains($electric['message'], '8200000.00')
+    verify($electric['language'] === 'mixed' && str_contains($electric['message'], '8,200,000.00')
         && str_contains($electric['message'], 'Electric'), 'Day 5 single-card exact price and verified attribute');
     $context = ['filters' => ['make' => 'Toyota', 'model' => 'Aqua', 'max_price' => '10000000.00']];
     $reply('What about Honda?', $context, [
@@ -145,7 +174,7 @@ if (($argv[1] ?? '') === 'status_changed') {
         MockAssistantProvider::tools([MockAssistantProvider::call('get_vehicle_availability', ['id' => 101])]),
         MockAssistantProvider::final('en'),
     ]);
-    verify($response['vehicles'] === [] && str_contains($response['message'], 'not currently available'), 'stale listing rejected');
+    verify($response['vehicles'] === [] && str_contains($response['message'], 'currently unavailable'), 'stale listing rejected');
     verify($state['listingIds'] === [], 'stale ID removed from follow-up context');
     echo "PASS: changed inventory is rechecked across conversation turns\n";
     exit;
@@ -192,7 +221,7 @@ foreach ($cases as $case) {
         foreach ($case['required_answer_facts'] as $fact) {
             foreach (['price', 'amount', 'min_price', 'max_price'] as $field) {
                 if (isset($fact[$field])) {
-                    verify(str_contains($response['message'], $fact[$field]), 'exact fact ' . $field);
+                    verify(str_contains($response['message'], LkrPrice::display($fact[$field])), 'exact fact ' . $field);
                 }
             }
             foreach ($fact['values'] ?? [] as $value) {
@@ -210,6 +239,61 @@ foreach ($cases as $case) {
 }
 verify($failures === [] && $counts === ['en' => 25, 'si' => 25, 'singlish' => 25, 'mixed' => 15], 'mock evaluation distribution');
 echo "PASS: 90 mock evaluation cases (25 English, 25 Sinhala, 25 Singlish, 15 mixed)\n";
+
+$continuityState = ['listingIds' => [102, 101], 'selectedListingId' => 102, 'language' => 'singlish',
+    'filters' => ['max_price' => '9999999.99'], 'statedMax' => '10000000.00',
+    'needs' => ['dailyKm' => 55], 'lastLifestyleAdvice' => 'existing-shortlist', 'awaitingAdviceBudget' => true,
+    'history' => [['message' => 'obsolete-private-text', 'outcome' => 'inventory']]];
+$reply('Any general pointers before I start?', $continuityState, [
+    static function (array $request): array {
+        verify($request['context']['selectedListingId'] === 102
+            && $request['context']['priorTurns'] === [['outcome' => 'inventory']], 'safe provider context');
+        return MockAssistantProvider::final('en', 'greeting', []);
+    },
+]);
+verify($continuityState['selectedListingId'] === 102 && $continuityState['needs']['dailyKm'] === 55
+    && $continuityState['lastLifestyleAdvice'] === 'existing-shortlist' && $continuityState['awaitingAdviceBudget']
+    && $continuityState['filters']['max_price'] === '9999999.99', 'unrelated provider reply preserves session fields');
+$reply('Show Toyota cars', $continuityState, [
+    MockAssistantProvider::tools([MockAssistantProvider::call('search_vehicles', ['make' => 'Toyota'])]),
+    MockAssistantProvider::final('en'),
+]);
+verify(!isset($continuityState['selectedListingId']) && $continuityState['listingIds'] !== [],
+    'a replacement shortlist clears the implicit selection');
+
+$travelState = ['language' => 'en', 'listingIds' => [102], 'selectedListingId' => 102,
+    'filters' => ['max_price' => '9999999.99'], 'statedMax' => '10000000.00', 'needs' => ['fuelSaving' => true]];
+$travelDecision = ['type' => 'conversation', 'decision' => AssistantSemanticDecision::fromWire([
+    'action' => 'ask_budget', 'language' => 'en',
+])];
+$travelReply = $reply('I drive about 1,100 km per month.', $travelState, [
+    static function (array $request) use ($travelDecision): array {
+        verify($request['context']['filters']['max_price'] === '9999999.99'
+            && $request['context']['customerNeeds']['monthlyKm'] === 1100, 'provider sees accepted budget and new travel');
+        return $travelDecision;
+    },
+]);
+verify($travelState['selectedListingId'] === 102 && $travelState['filters']['max_price'] === '9999999.99'
+    && ($travelState['needs']['monthlyDistanceApproximate'] ?? false) && $travelReply['vehicles'] === []
+    && str_contains($travelReply['message'], '1,100 km'), 'provider budget proposal becomes travel acknowledgment');
+$beforeFailure = $travelState;
+try {
+    $reply('An unfamiliar follow-up about my options', $travelState, [static function (): never {
+        throw new AssistantFailure('provider_unavailable');
+    }]);
+    throw new RuntimeException('Expected provider failure');
+} catch (AssistantFailure $failure) {
+    verify($failure->safeCode === 'provider_unavailable' && $travelState === $beforeFailure, 'provider failure rolls back all state');
+}
+try {
+    $reply('I drive 1,250 km per month.', $travelState, [static function (): never {
+        throw new RuntimeException('synthetic unexpected failure');
+    }]);
+    throw new LogicException('Expected unexpected provider exception');
+} catch (RuntimeException $failure) {
+    verify($failure->getMessage() === 'synthetic unexpected failure' && $travelState === $beforeFailure,
+        'unexpected failure rolls back an already extracted profile update');
+}
 
 $state = [];
 $first = $reply('Show Toyota cars', $state, [
@@ -257,7 +341,7 @@ $multiRound = $reply('Show me the cheapest Toyota and its mileage', $multiRoundS
     },
     MockAssistantProvider::final('en', 'inventory', ['call_1', 'call_2']),
 ]);
-verify(array_column($multiRound['vehicles'], 'id') === [105] && str_contains($multiRound['message'], '12800 km'),
+verify(array_column($multiRound['vehicles'], 'id') === [105] && str_contains($multiRound['message'], '12,800 km'),
     'dependent tool rounds use verified listing ID and mileage');
 echo "PASS: multi-tool flow, remembered preferences, price normalization, changes and empty results\n";
 

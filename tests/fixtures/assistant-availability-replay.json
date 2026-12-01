@@ -1,0 +1,18 @@
+[
+  ["Hello, oyala laga cars balanna puluwanda?", "offer_inventory", "pennanna puluwan"],
+  ["Toyota ekak thiyenawada?", null, "Toyota Aqua"],
+  ["eka keeyada?", "price", "8,750,000.00"],
+  ["mileage eka keeyada?", null, "38,000 km"],
+  ["automatic da?", "transmission", "Automatic"],
+  ["meka litre ekakata km keeyak karanawada?", null, "actual fuel economy"],
+  ["battery eka kohomada?", "battery", "battery diagnostic report"],
+  ["wena Honda ekak nadda?", null, "available Honda ekak hambune naha"],
+  ["Honda Fit eka dan available da?", null, "status eka confirm karanna ba"],
+  ["hari kalin Aqua eka gana kiyanna", null, "8,750,000.00"],
+  ["Aqua eka thama available da?", null, "danata available"],
+  ["Toyota saha Honda dekema options pennanna", "search", "Toyota Aqua"],
+  ["mage budget eka laksha 90i", "search", "Toyota Aqua"],
+  ["dan mata galapena car ekak recommend karanna", "explain_recommendation", "Toyota Aqua"],
+  ["meka ganna eke awasi monada?", "tradeoffs", "battery condition"],
+  ["hari mata wahane balanna enna one", "contact_sales", "inquiry"]
+]

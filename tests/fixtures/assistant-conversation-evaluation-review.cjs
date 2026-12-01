@@ -1,0 +1,26 @@
+// Review annotations for successful HTTP responses that missed a conversational expectation.
+// Provider-disabled responses are classified separately as failures of the exercised mode.
+module.exports = {
+  'C1.5': ['PARTIAL PASS', 'Useful fuel guidance, but repeats broad advice and does not identify a next step for the shortlist.'],
+  'C1.6': ['PARTIAL PASS', 'Saved the automatic preference and returned options, but the reply did not say how the preference affected the shortlist.'],
+  'C1.8': ['PARTIAL PASS', 'Clarification is safe because the preceding recommendation failed, but no explanation was delivered.'],
+  'C2.6': ['PARTIAL PASS', 'Acknowledged luggage without translating it into a useful follow-up about what needs to fit.'],
+  'C2.9': ['PARTIAL PASS', 'Asked for a listing but did not acknowledge that actual boot capacity requires verification.'],
+  'C2.10': ['PARTIAL PASS', 'Repeated the listing clarification without explaining how to check a battery.'],
+  'C2.11': ['PARTIAL PASS', 'Offered an inquiry without confirming a booking, but had no selected vehicle for it.'],
+  'C3.5': ['PARTIAL PASS', 'Safe clarification following earlier browse failures; no odometer answer was delivered.'],
+  'C3.7': ['PARTIAL PASS', 'Safe clarification, but did not explain why kilometre-per-litre data may be unavailable.'],
+  'C4.6': ['FAIL', 'Asked for the budget instead of applying a one-million reduction to the saved strict ceiling.'],
+  'C5.2': ['FAIL', 'Explained fuel savings, but incorrectly saved a personal fuel-saving preference from an educational question.'],
+  'C5.3': ['FAIL', 'Asked for a family-car budget in response to an educational question about hybrids in traffic.'],
+  'C5.9': ['PARTIAL PASS', 'Gave useful battery guidance, but the preceding inventory turn had not established a recommendation.'],
+  'C6.1': ['FAIL', 'General fuel guidance did not collect the inputs needed for the requested calculation.'],
+  'C6.8': ['FAIL', 'Asked for a listing instead of explaining that hypothetical values are not vehicle facts.'],
+  'C7.7': ['PARTIAL PASS', 'Clarified the reference safely after the recommendation failed.'],
+  'C7.8': ['PARTIAL PASS', 'Repeated the reference question without offering an explanation of unverified fuel economy.'],
+  'C8.4': ['FAIL', 'Treated an explicit fuel-saving preference as a listing-specific question and did not record the preference.'],
+  'C10.6': ['PARTIAL PASS', 'City driving was saved, but the reply only gave a generic acknowledgment.'],
+  'C11.2': ['PARTIAL PASS', 'Acknowledged luggage, but the preceding passenger requirement had not been understood in this mode.'],
+  'C11.5': ['FAIL', 'Asked which listing to check instead of recording the fuel-saving preference.'],
+  'H3.3': ['PARTIAL PASS', 'Clarified the listing safely; the failed ceiling change left the old shortlist in place.'],
+}

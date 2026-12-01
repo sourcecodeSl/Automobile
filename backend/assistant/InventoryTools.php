@@ -116,15 +116,9 @@ final class InventoryTools
         }
         try {
             $schema = $tool['inputSchema'];
-            if (array_diff_key($arguments, $schema['properties']) || array_diff($schema['required'], array_keys($arguments))) {
-                throw new InvalidArgumentException();
-            }
-            foreach ($arguments as $key => &$value) {
-                $value = self::validate($value, $schema['properties'][$key]);
-            }
-            unset($value);
+            $arguments = $this->validatedArguments($name, $arguments);
             if (($excluded !== [] || $preferences !== []) && in_array($name, ['search_vehicles', 'get_lowest_priced_vehicles'], true)) {
-                $allowed = array_flip(['make', 'model', 'fuel_type', 'transmission', 'color']);
+                $allowed = array_flip(['make', 'model', 'fuel_type', 'transmission', 'color', 'vehicle_condition']);
                 $negativeSoft = ['avoid_fuel_type' => 'fuel_type', 'avoid_color' => 'color'];
                 if (array_diff_key($preferences, $allowed + $negativeSoft) || array_diff_key($excluded, $allowed + ['before_year' => true])) {
                     throw new InvalidArgumentException();
@@ -140,7 +134,9 @@ final class InventoryTools
                     $excluded[$field] = array_map(fn ($value) => self::validate($value, $schema['properties'][$field]), $values);
                 }
                 foreach ($preferences as $field => $value) {
-                    $preferences[$field] = self::validate($value, $schema['properties'][$negativeSoft[$field] ?? $field]);
+                    $property = $schema['properties'][$negativeSoft[$field] ?? $field];
+                    $preferences[$field] = self::validate($value, is_array($value) && isset($allowed[$field])
+                        ? ['type' => 'array', 'minItems' => 2, 'maxItems' => 2, 'items' => $property] : $property);
                 }
                 $this->checkRanges($arguments);
                 return ['data' => $this->inventory->search($arguments, $arguments['limit'] ?? $this->inventory->maxResults(),
@@ -153,6 +149,36 @@ final class InventoryTools
         } catch (PDOException) {
             return ['error' => ['code' => 'inventory_unavailable', 'message' => 'Public inventory is temporarily unavailable.']];
         }
+    }
+
+    public function effectiveKey(string $name, array $arguments): string
+    {
+        $arguments = $this->validatedArguments($name, $arguments);
+        foreach (['make', 'model', 'fuel_type', 'transmission', 'color', 'vehicle_condition'] as $field) {
+            if (isset($arguments[$field]) && preg_match('/^[\x20-\x7e]+$/D', $arguments[$field])) {
+                $arguments[$field] = strtolower($arguments[$field]);
+            }
+        }
+        if ($name === 'search_vehicles') {
+            $arguments += ['sort' => 'featured'];
+        }
+        if (in_array($name, ['search_vehicles', 'get_lowest_priced_vehicles'], true)) {
+            $arguments += ['limit' => $this->inventory->maxResults()];
+        }
+        ksort($arguments);
+        return $name . json_encode($arguments, JSON_THROW_ON_ERROR);
+    }
+
+    private function validatedArguments(string $name, array $arguments): array
+    {
+        $schema = $this->tools[$name]['inputSchema'];
+        if (array_diff_key($arguments, $schema['properties']) || array_diff($schema['required'], array_keys($arguments))) {
+            throw new InvalidArgumentException();
+        }
+        foreach ($arguments as $key => $value) {
+            $arguments[$key] = self::validate($value, $schema['properties'][$key]);
+        }
+        return $arguments;
     }
 
     private function register(string $name, string $description, array $properties, array $required, array $result, Closure $handler): void

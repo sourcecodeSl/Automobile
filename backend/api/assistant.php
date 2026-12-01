@@ -11,10 +11,13 @@ header('X-Content-Type-Options: nosniff');
 $requestId = bin2hex(random_bytes(16));
 header('X-Request-Id: ' . $requestId);
 
-function assistantError(int $status, string $code, string $message): never
+function assistantError(int $status, string $code, string $message, ?string $language = null): never
 {
     global $requestId;
     http_response_code($status);
+    if ($language !== null) {
+        header('X-Assistant-Response-Language: ' . $language);
+    }
     echo json_encode(['error' => ['code' => $code, 'message' => $message], 'requestId' => $requestId],
         JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     exit;
@@ -22,6 +25,9 @@ function assistantError(int $status, string $code, string $message): never
 
 try {
     $started = hrtime(true);
+    if (assistantIsLocalRequest()) {
+        header('X-Assistant-Runtime-Fingerprint: ' . assistantRuntimeFingerprint());
+    }
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
         header('Allow: POST');
         assistantError(405, 'method_not_allowed', 'Use POST.');
@@ -67,10 +73,33 @@ try {
     }
     // A private local test router may inject an adapter in PHP scope. HTTP inputs cannot.
     if (!$reset && !(($assistantProvider ?? null) instanceof AssistantProvider) && $config['provider'] === 'gemini') {
-        // The HTTP path and evaluator share the ledger and the same five-request reserve.
-        $providerConfig = $config;
-        $providerConfig['geminiDailyRequests'] = max(0, $config['geminiDailyRequests'] - 5);
-        $assistantProvider = GeminiProvider::fromConfig($providerConfig, getenv('AI_GEMINI_TRACE_TOOLS') === '1');
+        if (!$config['geminiSyntheticOnly'] || getenv('AUTOMOBILE_LOCAL_API') !== '1') {
+            throw new AssistantFailure('provider_not_configured');
+        }
+        $assistantProvider = new class($config) implements AssistantToolFinalizer {
+            private ?GeminiProvider $provider = null;
+
+            public function __construct(private array $config) {}
+
+            public function complete(array $request, int $remainingMs, int $maxOutputTokens): array
+            {
+                $this->provider ??= GeminiProvider::fromConfig($this->config, getenv('AI_GEMINI_TRACE_TOOLS') === '1');
+                return $this->provider->complete($request, $remainingMs, $maxOutputTokens);
+            }
+
+            public function gemini(): ?GeminiProvider
+            {
+                return $this->provider;
+            }
+
+            public function finalizeTools(array $request, int $remainingMs, int $maxOutputTokens): array
+            {
+                if ($this->provider === null) {
+                    throw new AssistantFailure('provider_not_configured');
+                }
+                return $this->provider->finalizeTools($request, $remainingMs, $maxOutputTokens);
+            }
+        };
     }
     if (!$reset && !(($assistantProvider ?? null) instanceof AssistantProvider)) {
         assistantError(501, 'chat_not_implemented', 'Chat is unavailable in this release.');
@@ -100,6 +129,9 @@ try {
             }
             unset($_SESSION['assistantState']);
         }
+        $state = $_SESSION['assistantState'] ?? [];
+        $languageHint = AssistantTurn::language($input->message, $state['language'] ?? null);
+        $failureLanguage = $languageHint ?? ($state['language'] ?? 'en');
         $requests = array_values(array_filter($_SESSION['assistantRequests'] ?? [], fn (int $time) => $time > $now - 60));
         if (count($requests) >= $config['sessionRequestsPerMinute']) {
             header('Retry-After: ' . max(1, $requests[0] + 60 - $now));
@@ -109,18 +141,36 @@ try {
         $_SESSION['assistantRequests'] = $requests;
         AssistantConversation::remaining($deadline);
         $conversation = new AssistantConversation(
-            $assistantProvider, new InventoryTools(new PublicInventory($assistantFixturePdo ?? assistantPdo(), $config['maxToolResults'])), $config
+            $assistantProvider, new InventoryTools(new PublicInventory($assistantFixturePdo ?? assistantPdo(), $config['maxToolResults'])),
+            $config + ['localSearch' => true]
         );
-        $state = $_SESSION['assistantState'] ?? [];
         $reply = $conversation->reply($input->message, $state, $deadline);
         $_SESSION['assistantState'] = $state;
         $_SESSION['assistantTouchedAt'] = $now;
     } finally {
         session_write_close();
-        if ($assistantProvider instanceof GeminiProvider) {
-            $metrics = $assistantProvider->metrics();
+        $gemini = $assistantProvider instanceof GeminiProvider ? $assistantProvider
+            : (is_callable([$assistantProvider, 'gemini']) ? $assistantProvider->gemini() : null);
+        if (getenv('AI_GEMINI_DIAGNOSTICS') === '1' && getenv('AUTOMOBILE_LOCAL_API') === '1'
+            && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)) {
+            $observedDecision = isset($conversation) ? $conversation->decision() : null;
+            error_log('Assistant turn ' . $requestId . ' ' . json_encode([
+                'fingerprint' => assistantRuntimeFingerprint(),
+                'route' => !isset($reply) ? 'failure' : ($gemini === null ? 'local_or_scripted' : 'gemini'),
+                'model' => $gemini === null ? null : $gemini->modelName(),
+                'intent' => $observedDecision['primaryIntent'] ?? $observedDecision['kind'] ?? null,
+                'action' => $observedDecision['action'] ?? null,
+                'language' => $reply['language'] ?? $languageHint ?? null,
+                'latencyMs' => (int) ((hrtime(true) - $started) / 1_000_000),
+            ] + ($gemini?->upstreamOutcome() ?? [])));
+        }
+        if ($gemini !== null) {
+            $metrics = $gemini->metrics();
+            if (isset($reply) && isset($conversation->decision()['providerFailure'])) {
+                $metrics['recoveredFailure'] = $conversation->decision()['providerFailure'];
+            }
             if (getenv('AI_GEMINI_TRACE_TOOLS') === '1') {
-                $observations = $assistantProvider->observations();
+                $observations = $gemini->observations();
                 $metrics['tools'] = array_column($observations['tools'], 'name');
                 if ($config['geminiSyntheticOnly'] && isset($reply)) {
                     $metrics['attributes'] = $observations['decision']['attributes'] ?? [];
@@ -145,6 +195,12 @@ try {
                 }
             }
             error_log('Gemini usage ' . $requestId . ' ' . json_encode($metrics));
+        } elseif (isset($reply) && getenv('AI_GEMINI_DIAGNOSTICS') === '1' && $config['geminiSyntheticOnly']) {
+            error_log('Gemini usage ' . $requestId . ' ' . json_encode([
+                'requests' => 0, 'inputTokens' => 0, 'outputTokens' => 0, 'thinkingTokens' => 0,
+                'latencyMs' => (int) ((hrtime(true) - $started) / 1_000_000), 'route' => 'local',
+                'action' => $conversation->decision()['action'] ?? $conversation->decision()['kind'] ?? null,
+            ]));
         }
     }
     echo json_encode(['requestId' => $requestId] + $reply, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
@@ -160,10 +216,13 @@ try {
         header('Retry-After: ' . $error->retryAfter);
     }
     if ($error->safeCode !== 'conversation_rate_limited') {
-        error_log('Assistant request failed ' . $requestId . ' (' . $error->safeCode . ')');
+        error_log('Assistant request failed ' . $requestId . ' (' . $error->safeCode . ') HTTP ' . $error->httpStatus);
     }
-    assistantError($error->httpStatus, $error->safeCode, $error->getMessage());
+    assistantError($error->httpStatus, $error->safeCode, AssistantReply::failureMessage($failureLanguage ?? 'en', $error),
+        $failureLanguage ?? null);
 } catch (Throwable $error) {
     error_log('Assistant request failed ' . $requestId . ' (' . get_class($error) . ')');
-    assistantError(503, 'assistant_unavailable', 'The vehicle assistant is temporarily unavailable.');
+    assistantError(503, 'assistant_unavailable',
+        AssistantReply::failureMessage($failureLanguage ?? 'en', new AssistantFailure('provider_unavailable')),
+        $failureLanguage ?? null);
 }

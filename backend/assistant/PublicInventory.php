@@ -61,14 +61,16 @@ final class PublicInventory
             $conditions[] = 'year >= ?';
             $bindings[] = $excluded['before_year'];
         }
-        foreach (['make', 'model', 'fuel_type', 'transmission', 'color'] as $field) {
+        foreach (['make', 'model', 'fuel_type', 'transmission', 'color', 'vehicle_condition'] as $field) {
             foreach ($excluded[$field] ?? [] as $value) {
                 $conditions[] = "BINARY LOWER($field) <> BINARY LOWER(?)";
                 $bindings[] = $value;
             }
             if (isset($preferences[$field])) {
-                $priority[] = "CASE WHEN BINARY LOWER($field) = BINARY LOWER(?) THEN 1 ELSE 0 END";
-                $priorityValues[] = $preferences[$field];
+                $values = (array) $preferences[$field];
+                $placeholders = implode(', ', array_fill(0, count($values), 'BINARY LOWER(?)'));
+                $priority[] = "CASE WHEN BINARY LOWER($field) IN ($placeholders) THEN 1 ELSE 0 END";
+                array_push($priorityValues, ...$values);
             }
         }
         foreach (['fuel_type', 'color'] as $field) {

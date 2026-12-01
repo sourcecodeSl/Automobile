@@ -23,7 +23,7 @@ const DEFAULT_HERO_SLIDES = [
 
 export default function Landing() {
   const navigate = useNavigate();
-  const { hash } = useLocation();
+  const { hash, state: routeState } = useLocation();
   const { vehicleModels, makeModels } = useDataStore();
 
   // Loading / Preloader State
@@ -208,6 +208,27 @@ export default function Landing() {
       .catch(() => { if (!controller.signal.aborted) unavailable(); });
     return () => controller.abort();
   }, [hash, navigate]);
+
+  const inquiryVehicleId: unknown = routeState?.inquiryVehicleId;
+  useEffect(() => {
+    if (hash !== '#contact' || typeof inquiryVehicleId !== 'number' || !Number.isSafeInteger(inquiryVehicleId)
+      || inquiryVehicleId < 1 || inquiryVehicleId > 9999999999) return;
+    const controller = new AbortController();
+    void fetch('/backend/api/sale_vehicles.php', { cache: 'no-store', signal: controller.signal })
+      .then(response => response.ok ? response.json() : [])
+      .then(rows => {
+        if (controller.signal.aborted || !Array.isArray(rows)) return;
+        const car = rows.find(row => Number(row?.id) === inquiryVehicleId && row?.status === 'available');
+        if (!car || typeof car.title !== 'string') return;
+        setInquiry(draft => draft.message.trim() ? draft : {
+          ...draft,
+          message: "Hi, I'm interested in viewing the " + car.title
+            + (Number.isInteger(car.year) ? " (" + car.year + ")" : "") + ". Could you confirm availability and tell me the next step?",
+        });
+      })
+      .catch(() => { /* The contact form stays available without a prefill. */ });
+    return () => controller.abort();
+  }, [hash, inquiryVehicleId]);
 
   useEffect(() => {
     if (!demoDetail) return;
@@ -1273,13 +1294,13 @@ export default function Landing() {
                   <div className="w-10 h-10 rounded-xl bg-brand-50 flex items-center justify-center border border-brand-100">
                     <Phone className="w-5 h-5 text-brand-600" />
                   </div>
-                  <span className="font-semibold text-sm">+94 77 344 6380</span>
+                  <a className="font-semibold text-sm hover:underline" href="tel:+94773446380">+94 77 344 6380</a>
                 </div>
                 <div className="flex items-center gap-4 text-slate-700">
                   <div className="w-10 h-10 rounded-xl bg-brand-50 flex items-center justify-center border border-brand-100">
                     <Mail className="w-5 h-5 text-brand-600" />
                   </div>
-                  <span className="font-semibold text-sm">dandn.automart@gmail.com</span>
+                  <a className="font-semibold text-sm hover:underline" href="mailto:dandn.automart@gmail.com">dandn.automart@gmail.com</a>
                 </div>
                 <div className="flex items-center gap-4 text-slate-700">
                   <div className="w-10 h-10 rounded-xl bg-brand-50 flex items-center justify-center border border-brand-100">

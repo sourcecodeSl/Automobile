@@ -64,12 +64,17 @@ $provider = new GeminiProvider(GeminiProvider::MODEL, 'test-key', static functio
 $batch = $provider->complete($request, 8000, 300);
 check(count($batch['calls']) === 2 && $batch['dropFilters'] === ['make'], 'Parallel calls and filter metadata');
 check($batch['calls'][0]['arguments'] === ['max_price' => '9999999.99'], 'Exact decimal string');
-check(count($calls[0]['tools'][0]['functionDeclarations']) === 9, 'Nine only');
+check(count($calls[0]['tools'][0]['functionDeclarations']) === 10, 'Nine inventory declarations and one conversation decision');
+$semanticSchema = $calls[0]['tools'][0]['functionDeclarations'][9]['parametersJsonSchema'];
+check($semanticSchema['required'] === ['action', 'language'] && $semanticSchema['additionalProperties'] === false
+    && !isset($semanticSchema['properties']['needsInventory'], $semanticSchema['properties']['primaryIntent']),
+    'Conversation schema has one source of truth for the response path');
 $schema = $calls[0]['tools'][0]['functionDeclarations'][0]['parametersJsonSchema'];
 check($schema['additionalProperties'] === false && $schema['properties']['max_price']['type'] === 'string'
     && $schema['properties']['limit']['maximum'] === 5 && !in_array('max_price', $schema['required'], true), 'Mapped function schema');
 check($calls[0]['generationConfig']['maxOutputTokens'] === 300 && str_contains($calls[0]['systemInstruction']['parts'][0]['text'], 'System test'),
     'System instruction and token cap');
+check($calls[0]['generationConfig']['thinkingConfig'] === ['thinkingLevel' => 'LOW'], 'Flash uses low thinking');
 check(str_contains($calls[0]['contents'][0]['parts'][0]['text'], 'ලක්ෂ'), 'Unicode intact');
 $request['toolRounds'][] = [
     ['id' => 'call_1', 'name' => 'search_vehicles', 'data' => [['id' => 101, 'price' => '9000000.01']]],
@@ -95,7 +100,76 @@ check(json_decode($calls[3]['contents'][0]['parts'][0]['text'], true)['available
 $metrics = $provider->metrics();
 check($metrics['requests'] === 4 && $metrics['toolRequests'] === 3 && $metrics['totalTokens'] === 116
     && $metrics['thinkingTokens'] === 16 && $metrics['responseId'] === 'test-response-1', 'Usage and upstream ID');
-echo "PASS: Gemini wire format, nine declarations, two tool rounds, signature and ID replay, structured final and token metrics\n";
+if (in_array('--profile-audit', $argv, true)) {
+    $prompt = require __DIR__ . '/../backend/assistant/system-prompt.php';
+    $bytes = static fn (array $payload): int => strlen(json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    echo json_encode([
+        'basePromptBytes' => strlen($prompt),
+        'discoveryPromptBytes' => strlen(str_replace('System test', $prompt, $calls[0]['systemInstruction']['parts'][0]['text'])),
+        'finalPromptBytes' => strlen(str_replace('System test', $prompt, $calls[3]['systemInstruction']['parts'][0]['text'])),
+        'firstDeclarationCount' => count($calls[0]['tools'][0]['functionDeclarations']),
+        'firstDeclarationsBytes' => $bytes($calls[0]['tools'][0]['functionDeclarations']),
+        'finalSchemaBytes' => $bytes($calls[3]['generationConfig']['responseJsonSchema']),
+    ], JSON_THROW_ON_ERROR), PHP_EOL;
+}
+echo "PASS: Gemini wire format, two tool rounds, signature and ID replay, structured final and token metrics\n";
+
+$conversationRequest = array_replace($request, ['toolRounds' => []]);
+foreach ([GeminiProvider::MODEL, GeminiProvider::FLASH_LITE_MODEL] as $model) {
+    $decision = ['primaryIntent' => 'purchase', 'secondaryIntents' => ['greeting'], 'language' => 'singlish',
+        'action' => 'ask_budget', 'needsClarification' => true, 'needsInventory' => false];
+    $semanticPart = ['functionCall' => ['name' => 'resolve_conversation', 'args' => [
+        'action' => 'ask_budget', 'language' => 'singlish', 'includeGreeting' => true,
+    ]]];
+    $conversationProvider = new GeminiProvider($model, 'synthetic-key', static fn () => wire([$semanticPart]));
+    check($conversationProvider->complete($conversationRequest, 8000, 300) === [
+        'type' => 'conversation', 'decision' => $decision,
+    ], 'Conversation bypasses tool replay and finalization');
+    check($conversationProvider->metrics()['requests'] === 1, 'One simulated provider request');
+    $mixedProvider = new GeminiProvider($model, 'synthetic-key', static fn () => wire([$semanticPart, $firstParts[0]]));
+    check(fails('invalid_provider_response', static fn () => $mixedProvider->complete($conversationRequest, 8000, 300))
+        ->validationReason === 'mixed_inventory_and_conversation', 'Mixed native calls are rejected');
+}
+
+$ledgerFile = tempnam(sys_get_temp_dir(), 'dn-truncation-');
+if ($ledgerFile === false) {
+    throw new RuntimeException('Cannot create isolated retry ledger');
+}
+try {
+    $retryBudget = new GeminiBudget($ledgerFile, GeminiProvider::FLASH_LITE_MODEL, 10, 2, 0);
+    $payloads = [];
+    $retry = new GeminiProvider(GeminiProvider::FLASH_LITE_MODEL, 'synthetic-key',
+        static function ($url, $headers, $body) use (&$payloads, $semanticPart) {
+            $payloads[] = json_decode($body, true, flags: JSON_THROW_ON_ERROR);
+            return count($payloads) === 1
+                ? wire([['functionCall' => ['name' => 'search_vehicles', 'args' => ['make' => 'Toyota']]]], 'MAX_TOKENS')
+                : wire([$semanticPart]);
+        }, $retryBudget);
+    $result = $retry->complete($conversationRequest, 8000, 640);
+    check($result['type'] === 'conversation' && $retry->metrics()['requests'] === 2
+        && $retry->metrics()['truncations'] === 1, 'Only complete retry output is accepted and both attempts are counted');
+    check($payloads[0]['generationConfig']['thinkingConfig'] === ['thinkingLevel' => 'MINIMAL']
+        && $payloads[0]['generationConfig']['maxOutputTokens'] === 384
+        && $payloads[1]['generationConfig']['maxOutputTokens'] === 640
+        && $payloads[0]['contents'] === $payloads[1]['contents'], 'Bounded model-specific retry with no partial output replay');
+    check($retryBudget->snapshot()['dailyRemaining'] === 8, 'Retry is charged to the ledger');
+    $otherLedger = $ledgerFile . '.blocked';
+    $blockedBudget = new GeminiBudget($otherLedger, GeminiProvider::FLASH_LITE_MODEL, 10, 1, 0);
+    $blocked = new GeminiProvider(GeminiProvider::FLASH_LITE_MODEL, 'synthetic-key',
+        static fn () => wire([['text' => 'partial']], 'MAX_TOKENS'), $blockedBudget);
+    check(fails('invalid_provider_response', static fn () => $blocked->complete($conversationRequest, 8000, 640))
+        ->validationReason === 'truncated_at_token_limit' && $blocked->metrics()['requests'] === 1,
+        'Minute allowance blocks corrective retry without sending an unreserved request');
+} finally {
+    foreach ([$ledgerFile, $ledgerFile . '.blocked'] as $temporaryLedger) {
+        foreach ([$temporaryLedger, $temporaryLedger . '.requests.jsonl'] as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
+        }
+    }
+}
+echo "PASS: model-specific caps, complete-only corrective retry, and atomic request accounting\n";
 
 $finalCall = static function (array $final) use ($request): array {
     $step = 0;
@@ -184,13 +258,14 @@ echo "PASS: safe auth, model, rate, TLS/transport simulation, empty, malformed, 
 
 $file = tempnam(sys_get_temp_dir(), 'gemini-test-');
 try {
-    $budget = new GeminiBudget($file, 2, 1);
+    $budget = new GeminiBudget($file, GeminiBudget::FLASH, 2, 1, 0);
     $budget->reserve();
     fails('provider_rate_limited', fn () => $budget->reserve());
-    $budget = new GeminiBudget($file, 2, 5);
+    $budget = new GeminiBudget($file, GeminiBudget::FLASH, 2, 5, 0);
     $budget->reserve();
     check(fails('provider_budget_exhausted', fn () => $budget->reserve())->retryAfter > 0, 'Daily limit persisted');
 } finally {
+    unlink($file . '.requests.jsonl');
     unlink($file);
 }
 foreach (['ලක්ෂ සියයක්' => '10000000.00', 'Laksha siyak' => '10000000.00', 'One crore' => '10000000.00',

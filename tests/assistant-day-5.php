@@ -35,7 +35,9 @@ foreach ([
     'At least LKR 10 million' => ['min_price' => '10000000.00'],
     'No less than LKR 10 million' => ['min_price' => '10000000.00'],
     'Exactly LKR 10 million' => ['min_price' => '10000000.00', 'max_price' => '10000000.00'],
-    'Around LKR 10 million' => ['min_price' => '9500000.00', 'max_price' => '10500000.00'],
+    'Around LKR 10 million' => ['max_price' => '10000000.00'],
+    'Show cars under roughly LKR 9 million' => ['max_price' => '8999999.99'],
+    'At most about 90 lakhs' => ['max_price' => '9000000.00'],
     'Between LKR 7 and 8 million inclusive' => ['min_price' => '7000000.00', 'max_price' => '8000000.00'],
     'ලක්ෂ 100කට අඩුවෙන් තියෙන වාහන' => ['max_price' => '9999999.99'],
     'Laksha 100 ta aduwen cars' => ['max_price' => '9999999.99'],
@@ -82,6 +84,10 @@ foreach ([
     'Find vehicles between 70 and 90 lakhs.' => ['min_price' => '7000000.00', 'max_price' => '9000000.00'],
     'My budget is LKR 8,500,000.' => ['max_price' => '8500000.00'],
     'Mata laksha 80 ta aduwen car ekak one.' => ['max_price' => '7999999.99'],
+    'laksa 100 ta adu wahana monada thiyenne' => ['max_price' => '9999999.99'],
+    'laksha 70 idan 90 wenakan' => ['min_price' => '7000000.00', 'max_price' => '9000000.00'],
+    'laksh 100 wenakan' => ['max_price' => '10000000.00'],
+    'Under 8.5 mn' => ['max_price' => '8499999.99'],
 ] as $question => $expected) {
     check(AssistantTurn::budget($question, null)['bounds'] ?? null, $expected, $question);
 }

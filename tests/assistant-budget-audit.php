@@ -150,7 +150,7 @@ foreach ($cases as $case) {
             throw new RuntimeException('reply differs from expected rows, clarification, or language');
         }
         foreach ($expected as $row) {
-            if (!str_contains($reply['message'], $row['price'])) {
+            if (!str_contains($reply['message'], LkrPrice::display($row['price']))) {
                 throw new RuntimeException('exact price missing from the grounded reply');
             }
         }

@@ -29,7 +29,7 @@ function mysql(sql) {
 function runPhp(mode, script = 'tests/assistant-tools.php') {
   const result = spawnSync(path.join(local, 'php', 'php.exe'), [
     '-n', '-d', 'extension_dir=.local-dev/php/ext', '-d', 'extension=pdo_mysql',
-    ...(mode === 'live' ? ['-d', 'extension=curl'] : []), script, mode,
+    ...(['live', 'acceptance-live'].includes(mode) ? ['-d', 'extension=curl'] : []), script, mode,
   ], { cwd: root, stdio: 'inherit', env: { ...process.env, AUTOMOBILE_TEST_DB: database, AUTOMOBILE_TEST_PASSWORD: password } })
   if (result.status !== 0) throw new Error('Day 2 PHP tool checks failed')
 }
@@ -67,6 +67,63 @@ try {
   mysql(`GRANT SELECT ON ${database}.assistant_public_vehicles TO '${reader}'@'127.0.0.1';
     GRANT SELECT ON ${database}.assistant_public_images TO '${reader}'@'127.0.0.1';`)
   runPhp('baseline')
+  if (process.argv.includes('--conversation-evaluation')) {
+    const inventory = () => mysql(`SELECT * FROM ${database}.sale_vehicles ORDER BY id; SELECT * FROM ${database}.sale_vehicle_images ORDER BY id;`)
+    const before = inventory()
+    const result = spawnSync(process.execPath, ['tests/assistant-conversation-evaluation.cjs',
+      ...process.argv.filter(arg => ['--resume', '--candidate', '--availability-candidate',
+        '--orchestration-candidate', '--preference-candidate', '--profile-candidate'].includes(arg))], { cwd: root, stdio: 'inherit',
+      env: { ...process.env, AUTOMOBILE_TEST_DB: database, AUTOMOBILE_TEST_PASSWORD: password } })
+    if (result.status !== 0) throw new Error('Conversation evaluation failed')
+    const unchanged = inventory() === before
+    const integrityFile = path.join(local, 'assistant-conversation-evaluation'
+      + (process.argv.includes('--profile-candidate') ? '-profile'
+        : process.argv.includes('--preference-candidate') ? '-preference'
+        : process.argv.includes('--orchestration-candidate') ? '-orchestration'
+        : process.argv.includes('--availability-candidate') ? '-availability'
+        : process.argv.includes('--candidate') ? '-candidate' : '') + '-integrity.json')
+    if (!process.argv.includes('--resume') || !fs.existsSync(integrityFile)) {
+      fs.writeFileSync(integrityFile, JSON.stringify({
+        checkedDuringCapture: !process.argv.includes('--resume'), unchanged,
+      }) + '\n')
+    }
+    if (!unchanged) throw new Error('Synthetic inventory changed during evaluation')
+    return
+  }
+  if (process.argv.some(arg => ['--availability-browser', '--reliability-browser', '--memory-browser', '--systematic-browser'].includes(arg))) {
+    const mode = process.argv.includes('--availability-browser') ? '--availability'
+      : process.argv.includes('--systematic-browser') ? '--systematic'
+      : process.argv.includes('--memory-browser') ? '--memory' : '--reliability'
+    const browser = spawnSync(process.execPath, ['tests/assistant-day-9-browser.cjs', mode], { cwd: root,
+      stdio: 'inherit', env: { ...process.env, AUTOMOBILE_TEST_DB: database, AUTOMOBILE_TEST_PASSWORD: password } })
+    if (browser.status !== 0) throw new Error('Reliability browser replay failed')
+    return
+  }
+  if (process.argv.includes('--advisor')) {
+    runPhp('baseline', 'tests/assistant-advisor.php')
+    return
+  }
+  if (process.argv.includes('--needs')) {
+    runPhp('baseline', 'tests/assistant-needs.php')
+    if (process.argv.includes('--browser')) {
+      const browser = spawnSync(process.execPath, ['tests/assistant-day-9-browser.cjs', '--needs'], { cwd: root, stdio: 'inherit',
+        env: { ...process.env, AUTOMOBILE_TEST_DB: database, AUTOMOBILE_TEST_PASSWORD: password } })
+      if (browser.status !== 0) throw new Error('Needs browser fixture failed')
+    }
+    return
+  }
+  if (process.argv.includes('--acceptance-offline')) {
+    for (const mode of ['disabled', 'flash-quota', 'flash-lite-quota']) runPhp(mode, 'tests/assistant-live-acceptance.php')
+    return
+  }
+  if (process.argv.includes('--acceptance-live')) {
+    runPhp('acceptance-live', 'tests/assistant-live-acceptance.php')
+    return
+  }
+  if (process.argv.includes('--quality') || process.argv.includes('--quality-holdout')) {
+    runPhp(process.argv.includes('--quality-holdout') ? 'holdout' : 'baseline', 'tests/assistant-quality.php')
+    return
+  }
   if (process.argv.includes('--day8')) {
     runPhp('baseline', 'tests/assistant-day-8.php')
     return

@@ -21,6 +21,20 @@ if (getenv('AI_TEST_GEMINI_WIRE') === '1') {
     require __DIR__ . '/../backend/assistant/GeminiProvider.php';
     $step = 0;
     $assistantProvider = new GeminiProvider(GeminiProvider::MODEL, 'synthetic-mock-key', static function () use (&$step): array {
+        $fixture = getenv('AI_TEST_SEMANTIC');
+        if ($fixture !== false) {
+            $decision = json_decode($fixture, true, flags: JSON_THROW_ON_ERROR);
+            $call = $decision === 'repeat'
+                ? ['name' => 'get_available_brands', 'args' => (object) []]
+                : ['name' => 'resolve_conversation', 'args' => $decision];
+            $part = $decision === 'repeat' && ++$step === 3
+                ? ['text' => '{"language":"en","kind":"inventory","resultIds":["call_1"],"attributes":[]}']
+                : ['functionCall' => $call];
+            return ['status' => 200, 'body' => json_encode(['candidates' => [
+                ['content' => ['role' => 'model', 'parts' => [$part]], 'finishReason' => 'STOP'],
+            ], 'usageMetadata' => ['promptTokenCount' => 22, 'candidatesTokenCount' => 3,
+                'thoughtsTokenCount' => 4, 'totalTokenCount' => 29]], JSON_THROW_ON_ERROR)];
+        }
         $part = match (++$step) {
             1 => ['functionCall' => ['name' => 'search_vehicles', 'args' => ['make' => 'Toyota'], 'id' => 'fixture-call'],
                 'thoughtSignature' => 'fixture-signature'],

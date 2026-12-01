@@ -13,6 +13,7 @@ if (parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) === '/backend/api/assistant
     require_once __DIR__ . '/../backend/assistant/config.php';
     require_once __DIR__ . '/../backend/assistant/AssistantProvider.php';
     require_once __DIR__ . '/../backend/assistant/AssistantTurn.php';
+    require_once __DIR__ . '/../backend/assistant/AssistantSemanticDecision.php';
     if (($_SERVER['REQUEST_METHOD'] ?? null) === 'POST') {
         try {
             $inventory = assistantPdo()->query("SELECT id FROM assistant_public_vehicles
@@ -31,10 +32,6 @@ if (parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) === '/backend/api/assistant
     $assistantProvider = new class implements AssistantProvider {
         public function complete(array $request, int $remainingMs, int $maxOutputTokens): array
         {
-            if ($request['toolRounds'] !== []) {
-                return ['type' => 'final', 'language' => $request['context']['responseLanguage'] ?? 'en',
-                    'kind' => 'inventory', 'resultIds' => ['call_1']];
-            }
             $message = $request['message'];
             if ($message === 'Simulate offline service outage') {
                 throw new AssistantFailure('provider_unavailable');
@@ -42,6 +39,41 @@ if (parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) === '/backend/api/assistant
             $context = $request['context'];
             $language = $context['responseLanguage'] ?? 'en';
             $ids = $context['listingIds'];
+            $fixture = match (getenv('AI_RELIABILITY_REPLAY_FIXTURE')) {
+                '1' => 'assistant-reliability-replay.json',
+                'systematic' => 'assistant-systematic-replay.json',
+                'availability' => 'assistant-availability-replay.json',
+                default => null,
+            };
+            $action = null;
+            if ($fixture !== null) {
+                $rows = json_decode(file_get_contents(__DIR__ . '/fixtures/' . $fixture), true, flags: JSON_THROW_ON_ERROR);
+                $index = array_search($message, array_column($rows, 0), true);
+                $action = $index === false ? null : $rows[$index][1];
+            }
+            if ($request['toolRounds'] !== []) {
+                return ['type' => 'final', 'language' => $request['context']['responseLanguage'] ?? 'en',
+                    'kind' => 'inventory', 'resultIds' => ['call_1']]
+                    + (in_array($action, ['price', 'transmission'], true) ? ['attributes' => [$action]] : []);
+            }
+            if ($fixture !== null) {
+                if ($action !== null) {
+                    header('X-Assistant-Fixture-Decision: ' . $action);
+                    if ($action === 'search') {
+                        return ['type' => 'tools', 'calls' => [['name' => 'search_vehicles', 'arguments' => []]]];
+                    }
+                    if (in_array($action, ['price', 'transmission'], true) && count($ids) === 1) {
+                        return ['type' => 'tools', 'calls' => [['name' => 'get_vehicle_details', 'arguments' => ['id' => $ids[0]]]]];
+                    }
+                    $wire = match ($action) {
+                        'fuel', 'tradeoffs' => ['action' => 'give_guidance', 'guidanceTopic' => $action === 'fuel' ? 'fuel' : 'hybrid_tradeoffs'],
+                        'battery' => ['action' => 'explain_vehicle_attribute', 'vehicleAttribute' => 'battery'],
+                        'offer_inventory' => ['action' => $action, 'includeGreeting' => true],
+                        default => ['action' => $action],
+                    };
+                    return ['type' => 'conversation', 'decision' => AssistantSemanticDecision::fromWire($wire + ['language' => 'singlish'])];
+                }
+            }
             if (preg_match('/\b(?:compare|details|specifications)\b/iu', $message)) {
                 if (preg_match('/\bcompare\b/i', $message) && count($ids) >= 2) {
                     $name = 'compare_vehicles';

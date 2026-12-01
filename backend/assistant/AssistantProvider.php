@@ -10,6 +10,11 @@ interface AssistantProvider
     public function complete(array $request, int $remainingMs, int $maxOutputTokens): array;
 }
 
+interface AssistantToolFinalizer extends AssistantProvider
+{
+    public function finalizeTools(array $request, int $remainingMs, int $maxOutputTokens): array;
+}
+
 final class AssistantFailure extends RuntimeException
 {
     private const ERRORS = [

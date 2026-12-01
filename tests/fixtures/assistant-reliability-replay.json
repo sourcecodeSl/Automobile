@@ -1,0 +1,15 @@
+[
+  ["Hello, oyala laga cars balanna puluwanda?", "offer_inventory", "pennanna puluwan"],
+  ["ow, mata thiyena cars tika pennanna", "search", "Toyota Aqua"],
+  ["mage budget eka laksha 90k wage", null, "LKR 9,000,000.00 wage"],
+  ["mama dawasakata 60km withara office yanawa", null, "60 km"],
+  ["petrol wiyadama adu ekak nam hodai", "fuel", "fuel"],
+  ["weekend eke family ekka gaman yanawa", "acknowledge", ""],
+  ["oya pennapu Aqua eka mata galapenawada?", "explain_recommendation", "Toyota Aqua"],
+  ["ai oya ehema kiyanne?", "explain_recommendation", "LKR 8,750,000.00"],
+  ["meka litre ekakata km keeyak karanawada?", null, "actual fuel economy"],
+  ["hybrid battery eka awul unoth mokada karanne?", "battery", "battery diagnostic report"],
+  ["meka ganna eke awasi monada?", "tradeoffs", "battery condition"],
+  ["laksha 85kata meka ganna puluwanda?", "discuss_negotiation", "inquiry"],
+  ["hari mama wahane balanna ennam", "contact_sales", "Toyota Aqua ekata inquiry"]
+]

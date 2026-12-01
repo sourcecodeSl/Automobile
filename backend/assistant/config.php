@@ -33,9 +33,16 @@ function assistantConfig(): array
         'maxInputLength' => assistantInt('AI_MAX_INPUT_LENGTH', 1000, 1, 2000),
         'maxConversationTurns' => assistantInt('AI_MAX_CONVERSATION_TURNS', 6, 1, 20),
         'maxToolResults' => assistantInt('AI_MAX_TOOL_RESULTS', 5, 1, 25),
-        'maxOutputTokens' => assistantInt('AI_MAX_OUTPUT_TOKENS', 400, 100, 1200),
+        'maxOutputTokens' => assistantInt('AI_MAX_OUTPUT_TOKENS', 640, 100, 1200),
         'sessionRequestsPerMinute' => assistantInt('AI_SESSION_REQUESTS_PER_MINUTE', 10, 1, 30),
     ];
+}
+
+function assistantRuntimeFingerprint(): string
+{
+    $files = [...glob(__DIR__ . '/*.php'), dirname(__DIR__) . '/api/assistant.php'];
+    sort($files, SORT_STRING);
+    return hash('sha256', implode('', array_map(static fn (string $file): string => hash_file('sha256', $file), $files)));
 }
 
 function assistantPdo(): PDO

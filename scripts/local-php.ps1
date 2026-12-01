@@ -6,13 +6,19 @@ param(
     [switch]$EvaluateOriginal,
     [ValidateSet('A','B','C','All')][string]$EvaluateDay5,
     [ValidateSet('A','B','C','All')][string]$PlanDay5,
-    [ValidateSet('FlashLite','Flash')][string]$Day5Model = 'FlashLite'
+    [ValidateSet('FlashLite','Flash')][string]$Day5Model = 'FlashLite',
+    [switch]$GeminiFlash
 )
 
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Join-Path $PSScriptRoot '..')
 $env:AUTOMOBILE_LOCAL_API = '1'
-if ($ScriptedAssistant -and ($GeminiFlashLite -or $CheckConfiguration -or $EvaluateOriginal -or $EvaluateDay5 -or $PlanDay5)) {
+if ($GeminiFlash -and $GeminiFlashLite) {
+    throw 'Select one Gemini model profile.'
+}
+$flashProfile = $GeminiFlash -or (($PlanDay5 -or $EvaluateDay5) -and $Day5Model -eq 'Flash')
+
+if ($ScriptedAssistant -and ($GeminiFlash -or $GeminiFlashLite -or $CheckConfiguration -or $EvaluateOriginal -or $EvaluateDay5 -or $PlanDay5)) {
     throw 'Use the scripted profile separately from Gemini, planning and evaluation profiles.'
 }
 if ($ScriptedAssistant) {
@@ -21,7 +27,7 @@ if ($ScriptedAssistant) {
     $env:AI_GEMINI_TRACE_TOOLS = '0'
     $env:AI_GEMINI_DIAGNOSTICS = '0'
 }
-if ($PlanDay5 -and ($EvaluateDay5 -or $EvaluateOriginal -or $GeminiFlashLite -or $CheckConfiguration)) {
+if ($PlanDay5 -and ($EvaluateDay5 -or $EvaluateOriginal -or $GeminiFlash -or $GeminiFlashLite -or $CheckConfiguration)) {
     throw 'Use -PlanDay5 by itself with optional -Day5Model.'
 }
 if ($PlanDay5) {
@@ -39,17 +45,18 @@ foreach ($groups as $id) {
     $counts[$id] = count($cases);
 }
 $budget = evaluationBudget('.local-dev/gemini-budget.json', [
-    'geminiDailyRequests' => $flash ? 20 : 350,
-    'geminiRequestsPerMinute' => $flash ? 5 : 10,
+    'model' => $flash ? GeminiBudget::FLASH : GeminiBudget::FLASH_LITE,
+    'geminiDailyRequests' => $flash ? 15 : 350,
+    'geminiRequestsPerMinute' => $flash ? 4 : 10,
 ]);
-unset($budget['recent'], $budget['timestamp']);
+unset($budget['recent'], $budget['globalRecent'], $budget['timestamp']);
 echo json_encode([
     'group' => $group,
     'model' => $flash ? 'gemini-3.8-flash' : 'gemini-3.5-flash-lite',
     'caseCount' => array_sum($counts),
     'casesByGroup' => $counts,
     'upperBoundIncludingMargin' => array_sum($counts) * 5 + 5,
-    'canStartProviderCase' => $budget['dailyRemaining'] >= 10,
+    'canStartProviderCase' => $budget['dailyRemaining'] >= 5 && $budget['minuteCap'] >= 5,
     'budget' => $budget,
 ], JSON_THROW_ON_ERROR), PHP_EOL;
 '@ | & ./.local-dev/php/php.exe -n
@@ -59,11 +66,11 @@ echo json_encode([
 if ($EvaluateOriginal -and !$GeminiFlashLite) {
     throw 'Use -GeminiFlashLite when evaluating the original live fixture.'
 }
-if ($EvaluateDay5 -and ($EvaluateOriginal -or $GeminiFlashLite -or $CheckConfiguration)) {
+if ($EvaluateDay5 -and ($EvaluateOriginal -or $GeminiFlash -or $GeminiFlashLite -or $CheckConfiguration)) {
     throw 'Use -EvaluateDay5 by itself with optional -Day5Model.'
 }
-if ($GeminiFlashLite -or $EvaluateDay5) {
-    if ([string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY)) {
+if ($GeminiFlash -or $GeminiFlashLite -or $EvaluateDay5) {
+    if (!$CheckConfiguration -and [string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY)) {
         throw 'Start this profile from the private terminal that already has GEMINI_API_KEY.'
     }
     $env:AI_PROVIDER = 'gemini'
@@ -75,21 +82,22 @@ if ($GeminiFlashLite -or $EvaluateDay5) {
     $env:AI_GEMINI_DIAGNOSTICS = '1'
     $env:AI_GEMINI_TRACE_TOOLS = '1'
     $env:AI_REQUEST_TIMEOUT = '25'
-    if ($EvaluateDay5 -and $Day5Model -eq 'Flash') {
+    if ($flashProfile) {
         $env:AI_MODEL = 'gemini-3.8-flash'
-        $env:AI_GEMINI_DAILY_REQUESTS = '20'
-        $env:AI_GEMINI_REQUESTS_PER_MINUTE = '5'
+        $env:AI_GEMINI_DAILY_REQUESTS = '15'
+        $env:AI_GEMINI_REQUESTS_PER_MINUTE = '4'
     }
 }
 
 $phpArgs = @('-n', '-d', 'extension_dir=.local-dev/php/ext', '-d', 'extension=pdo_mysql',
     '-d', 'extension=fileinfo', '-d', 'extension=mbstring', '-d', 'extension=curl',
     '-d', 'display_errors=0', '-d', 'log_errors=1')
-if ($GeminiFlashLite) {
-    $log = Join-Path (Resolve-Path -LiteralPath '.local-dev').Path 'gemini-flash-lite-runtime.log'
+if ($GeminiFlash -or $GeminiFlashLite) {
+    $logName = if ($GeminiFlash) { 'gemini-3.8-flash-runtime.log' } else { 'gemini-flash-lite-runtime.log' }
+    $log = Join-Path (Resolve-Path -LiteralPath '.local-dev').Path $logName
     $phpArgs += @('-d', "error_log=$log")
 }
-if ($GeminiFlashLite -or $CheckConfiguration) {
+if ($GeminiFlash -or $GeminiFlashLite -or $CheckConfiguration) {
     @'
 <?php
 require 'backend/assistant/config.php';
@@ -97,6 +105,7 @@ $config = assistantConfig();
 echo json_encode([
     'enabled' => $config['enabled'],
     'providerGemini' => $config['provider'] === 'gemini',
+    'model' => $config['model'],
     'modelFlashLite' => $config['model'] === 'gemini-3.5-flash-lite',
     'keyPresent' => $config['geminiApiKey'] !== null,
     'curl' => extension_loaded('curl'),
@@ -104,6 +113,7 @@ echo json_encode([
     'minuteCap' => $config['geminiRequestsPerMinute'],
     'timeoutSeconds' => $config['timeout'],
     'connectTimeoutSeconds' => $config['connectTimeout'],
+    'configuredOutputTokenCeiling' => $config['maxOutputTokens'],
     'httpSafetyMarginRequests' => 5,
     'publicChatEnabled' => false,
     'diagnostics' => getenv('AI_GEMINI_DIAGNOSTICS') === '1',

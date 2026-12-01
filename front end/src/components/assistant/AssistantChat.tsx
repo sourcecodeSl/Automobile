@@ -212,17 +212,22 @@ export default function AssistantChat() {
   if (!isPublic) return null;
 
   const latest = turns[turns.length - 1]?.reply;
-  const compareRecommendations = latest && {
+  const compareRecommendations = {
     en: ['Compare first two', 'Compare the first two'],
     si: ['මුල් වාහන දෙක සසඳන්න', 'මුල් වාහන දෙක සසඳන්න'],
     singlish: ['Palaweni dekama compare karanna', 'Compare palaweni dekama'],
     mixed: ['මුල් දෙක compare කරන්න', 'මුල් දෙක compare කරන්න'],
-  }[latest.language];
-  const followUps = latest && !latest.clarificationRequired && latest.vehicles.length > 0
+  }[latest?.language ?? 'en'];
+  const engineQuestion = {
+    en: ['Engine capacity', 'What is its engine capacity?'],
+    si: ['එන්ජින් ධාරිතාව', 'ඒ වාහනයේ එන්ජින් ධාරිතාව කීයද?'],
+    singlish: ['Engine capacity eka', 'Engine capacity eka keeyada?'],
+    mixed: ['Engine capacity එක', 'Engine capacity එක කීයද?'],
+  }[latest?.language ?? 'en'];
+  const followUps = latest && !latest.clarificationRequired && latest.showVehicleCards !== false && latest.vehicles.length > 0
     ? latest.vehicles.length > 1
-      ? [latest.recommendations && compareRecommendations ? compareRecommendations : ['Compare vehicles', 'Compare these vehicles'],
-        ['Lowest mileage', 'Which has the lowest mileage?']]
-      : [['More details', 'Show more details'], ['Lower budget', 'Show cheaper vehicles']]
+      ? [compareRecommendations]
+      : latest.vehicles[0]?.engine_cc != null ? [engineQuestion] : []
     : [];
   return createPortal(
     <div className="automart-chat">
@@ -285,13 +290,14 @@ export default function AssistantChat() {
                   {turn.reply && (
                     <div className="chat-turn-reply" lang={turn.reply.language === 'si' ? 'si' : turn.reply.language === 'singlish' ? 'si-Latn' : undefined}>
                       <p className="chat-message chat-reply">
-                        <span className="sr-only">{turn.reply.clarificationRequired ? 'Assistant clarification: ' : 'Assistant: '}</span>{turn.reply.message}
+                        <span className="sr-only">Assistant: </span>{turn.reply.message}
                       </p>
-                      {turn.reply.handover && <Link to="/#contact" onClick={close} className="chat-car-link">
+                      {turn.reply.handover && <Link to="/#contact" onClick={close} className="chat-car-link"
+                        state={turn.reply.inquiryVehicleId ? { inquiryVehicleId: turn.reply.inquiryVehicleId } : undefined}>
                         {{ en: 'Contact the dealership', si: 'අලෙවි ආයතනය අමතන්න',
                           singlish: 'Dealership ekata contact karanna', mixed: 'Dealership එක අමතන්න' }[turn.reply.language]}
                       </Link>}
-                      <VehicleRecommendations reply={turn.reply} onView={close} />
+                      {turn.reply.showVehicleCards !== false && <VehicleRecommendations reply={turn.reply} onView={close} />}
                     </div>
                   )}
                 </div>
@@ -304,11 +310,12 @@ export default function AssistantChat() {
             {notice && <p role="status" className="chat-notice">{notice}</p>}
             {pending && <p role="status" className="chat-typing">
               <span className="chat-pulse" aria-hidden="true"><i /><i /><i /></span>
-              {pending === 'send' ? 'Finding matching vehicles…' : 'Starting a new conversation…'}
+              {pending === 'send' ? 'Preparing a reply…' : 'Starting a new conversation…'}
             </p>}
             {error && <div className="chat-error">
               <CircleAlert size={18} aria-hidden="true" />
               <div><p role="alert">{error.message}</p>
+              {error.requestId && <p className="mt-1 break-all text-xs">Request ID {error.requestId}</p>}
               {retryText && <button className="mt-1 min-h-9 font-semibold underline disabled:no-underline" disabled={wait > 0 || !!pending}
                 onClick={() => void perform('send', retryText, true)}>Retry</button>}
               {wait > 0 && <span className="ml-2 tabular-nums">{wait}s</span>}

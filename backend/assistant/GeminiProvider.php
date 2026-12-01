@@ -4,20 +4,26 @@ declare(strict_types=1);
 require_once __DIR__ . '/GeminiHttpTransport.php';
 require_once __DIR__ . '/GeminiBudget.php';
 require_once __DIR__ . '/AssistantReply.php';
+require_once __DIR__ . '/AssistantNeeds.php';
+require_once __DIR__ . '/AssistantSemanticDecision.php';
 
-final class GeminiProvider implements AssistantProvider
+final class GeminiProvider implements AssistantToolFinalizer
 {
-    public const MODEL = 'gemini-3.8-flash';
-    public const FLASH_LITE_MODEL = 'gemini-3.5-flash-lite';
+    public const MODEL = GeminiBudget::FLASH;
+    public const FLASH_LITE_MODEL = GeminiBudget::FLASH_LITE;
     private array $contents = [];
     private array $pending = [];
     private array $usage = [
         'requests' => 0, 'toolRequests' => 0, 'inputTokens' => 0, 'outputTokens' => 0, 'thinkingTokens' => 0,
-        'totalTokens' => 0, 'latencyMs' => 0, 'maxLatencyMs' => 0, 'rateLimits' => 0, 'failedRequests' => 0,
+        'totalTokens' => 0, 'latencyMs' => 0, 'maxLatencyMs' => 0, 'rateLimits' => 0, 'failedRequests' => 0, 'truncations' => 0,
     ];
     private ?string $responseId = null;
+    private ?string $finishReason = null;
+    private ?int $upstreamStatus = null;
     private array $observed = [];
     private ?array $decision = null;
+    private bool $retriedTruncation = false;
+    private const RETRY_MIN_MS = 3000;
 
     public function __construct(
         private string $model,
@@ -25,6 +31,7 @@ final class GeminiProvider implements AssistantProvider
         private Closure $send,
         private ?GeminiBudget $budget = null,
         private bool $observe = false,
+        private int $maxRequests = 5,
     ) {
         if (!in_array($model, [self::MODEL, self::FLASH_LITE_MODEL], true) || strlen($key) > 256
             || preg_match('/^(?:AQ\.)?[A-Za-z0-9_-]+$/D', $key) !== 1) {
@@ -41,14 +48,17 @@ final class GeminiProvider implements AssistantProvider
         }
         $transport = new GeminiHttpTransport($config['connectTimeout'] * 1000, $config['geminiCaFile']);
         return new self($config['model'] ?? self::MODEL, $config['geminiApiKey'], $transport(...),
-            new GeminiBudget(dirname(__DIR__, 2) . '/.local-dev/gemini-budget.json',
-                $config['geminiDailyRequests'], $config['geminiRequestsPerMinute']), $observe);
+            GeminiBudget::fromConfig(dirname(__DIR__, 2) . '/.local-dev/gemini-budget.json', $config), $observe,
+            $config['maxToolRounds'] + 2);
     }
 
     public function complete(array $request, int $remainingMs, int $maxOutputTokens): array
     {
         $deadline = hrtime(true) + $remainingMs * 1_000_000;
-        $input = ['customerMessage' => $request['message'], 'context' => $request['context']];
+        if ($this->observe) {
+            $this->observed = array_merge([], ...$request['toolRounds']);
+        }
+        $input = self::customerInput($request);
         if ($this->contents === []) {
             $this->contents[] = self::user($input);
         } else {
@@ -87,15 +97,20 @@ final class GeminiProvider implements AssistantProvider
                 'name' => $tool['name'], 'description' => $tool['description'], 'parametersJsonSchema' => $schema,
             ];
         }
+        if ($allowDrop) {
+            $semantic = AssistantSemanticDecision::declaration();
+            $declarations[$semantic['name']] = $semantic;
+        }
         $base = [
             'systemInstruction' => ['parts' => [['text' => $request['system']
-                . "\nUse native function calls during discovery. If no call is needed, output READY."]]],
-            'generationConfig' => ['maxOutputTokens' => $maxOutputTokens, 'thinkingConfig' => ['thinkingLevel' => 'LOW']],
+            . "\nStart with resolve_conversation for ordinary conversation, guidance or clarification. Use tools only for needed inventory facts. Once evidence is sufficient, output READY. Never repeat the same lookup."]]],
+            'generationConfig' => ['maxOutputTokens' => min($maxOutputTokens, $this->model === self::FLASH_LITE_MODEL ? 384 : 512),
+                'thinkingConfig' => ['thinkingLevel' => $this->model === self::FLASH_LITE_MODEL ? 'MINIMAL' : 'LOW']],
         ];
-        $content = $this->generate($base + [
+        $content = $this->generateWithRecovery($base + [
             'contents' => $this->contents, 'tools' => [['functionDeclarations' => array_values($declarations)]],
             'toolConfig' => ['functionCallingConfig' => ['mode' => 'AUTO']],
-        ], $deadline, true);
+        ], $deadline, true, $maxOutputTokens);
         $calls = [];
         $drop = [];
         $usedIds = [];
@@ -111,6 +126,16 @@ final class GeminiProvider implements AssistantProvider
                 throw new AssistantFailure('invalid_tool_call');
             }
             $args = isset($call->args) ? get_object_vars($call->args) : [];
+            if ($call->name === 'resolve_conversation') {
+                if (count(array_filter($content->parts, static fn (stdClass $item): bool => property_exists($item, 'functionCall'))) !== 1) {
+                    throw AssistantFailure::invalidResponse('semantic_decision', 'mixed_inventory_and_conversation');
+                }
+                $decision = AssistantSemanticDecision::fromWire($args);
+                if ($this->observe) {
+                    $this->decision = $decision;
+                }
+                return ['type' => 'conversation', 'decision' => $decision];
+            }
             if (array_key_exists('dropFilters', $args)) {
                 if (!isset($declarations[$call->name]['parametersJsonSchema']['properties']['dropFilters'])
                     || !is_array($args['dropFilters']) || !array_is_list($args['dropFilters'])) {
@@ -133,25 +158,41 @@ final class GeminiProvider implements AssistantProvider
         if (self::text($content) === '') {
             throw AssistantFailure::invalidResponse('discovery', 'missing_visible_text');
         }
+        return $this->finalize($request, $deadline, $maxOutputTokens);
+    }
+
+    private static function customerInput(array $request): array
+    {
+        $context = $request['context'];
+        if (isset($context['priorTurns'])) {
+            $context['priorTurns'] = array_slice($context['priorTurns'], -3);
+        }
+        return ['customerMessage' => $request['message'], 'context' => $context];
+    }
+
+    public function finalizeTools(array $request, int $remainingMs, int $maxOutputTokens): array
+    {
+        return $this->finalize($request, hrtime(true) + $remainingMs * 1_000_000, $maxOutputTokens);
+    }
+
+    private function finalize(array $request, int $deadline, int $maxOutputTokens): array
+    {
         if ($this->observe) {
             $this->observed = array_merge([], ...$request['toolRounds']);
         }
         // A separate no-tools request uses stable structured-output behavior. Discovery prose is discarded.
         $resultIds = array_column(array_merge([], ...$request['toolRounds']), 'id');
+        $base = ['generationConfig' => [
+            'thinkingConfig' => ['thinkingLevel' => $this->model === self::FLASH_LITE_MODEL ? 'MINIMAL' : 'LOW'],
+        ]];
         $base['systemInstruction']['parts'][0]['text'] = $request['system']
-            . "\nFINAL STAGE ONLY. Do not call tools. Return a JSON object with language, kind and resultIds."
-            . ' For an inventory answer, use kind inventory and copy one to three exact strings from availableResultIds.'
-            . ' Select the result even when its inventory data is empty. Never use vehicle IDs or Gemini function-call IDs.'
-            . ' For a greeting, clarification, unsupported question or private request, select the corresponding kind and return resultIds as [].'
-            . ' Set attributes to all the fields the customer asked about. For "eke mileage eka keeyada?" use ["mileage"],'
-            . ' "price ekai mileage ekai" uses ["price","mileage"], and "Meeka automatic da?" uses ["transmission"].'
-            . ' For browsing use attributes []. For cheapest use price; for lowest mileage use mileage.'
-            . ' Use registration_year and features for those questions even if data is unavailable.'
-            . ' Choose mixed for Sinhala script combined with substantive English words such as price and mileage.'
-            . ' Choose singlish for Sinhala transliterated into Latin script. A question written partly in Sinhala script is never singlish'
-            . ' unless the customer explicitly asks for a Singlish reply. A brand name alone does not make Sinhala mixed.'
-            . ' Respect the requested response language. Do not include any answer text or vehicle facts.';
+            . "\nReturn only a JSON decision. For inventory, copy one to three IDs from availableResultIds, even for an empty result."
+            . ' Use requested attributes only. Browse uses []; cheapest uses price; lowest mileage uses mileage.'
+            . ' Select registration_year or features when requested even if unverified.'
+            . ' Other kinds use no result IDs or attributes. Use guidanceTopic for guidance, handover for dealership arrangements,'
+            . ' and an approved preferenceFocus with clarify_preferences to confirm a soft preference.';
         $base['generationConfig']['responseMimeType'] = 'application/json';
+        $base['generationConfig']['maxOutputTokens'] = min($maxOutputTokens, $this->model === self::FLASH_LITE_MODEL ? 256 : 384);
         $idSchema = ['type' => 'string'];
         if ($resultIds !== []) {
             $idSchema['enum'] = $resultIds;
@@ -162,15 +203,17 @@ final class GeminiProvider implements AssistantProvider
                 'kind' => ['type' => 'string', 'enum' => AssistantReply::KINDS],
                 'resultIds' => ['type' => 'array', 'items' => $idSchema, 'maxItems' => min(3, count($resultIds))],
                 'attributes' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => AssistantReply::ATTRIBUTES]],
+                'guidanceTopic' => ['type' => 'string', 'enum' => AssistantReply::GUIDANCE_TOPICS],
+                'preferenceFocus' => ['type' => 'string', 'enum' => AssistantNeeds::SOFT_FOCUS],
             ], 'required' => ['language', 'kind', 'resultIds', 'attributes'], 'additionalProperties' => false,
         ];
         $publicResults = array_map(static fn (array $round): array => array_map(
             static fn (array $row): array => array_diff_key($row, ['generatedArguments' => true]), $round
         ), $request['toolRounds']);
-        $final = $this->generate($base + ['contents' => [self::user($input + [
+        $final = $this->generateWithRecovery($base + ['contents' => [self::user(self::customerInput($request) + [
             'availableResultIds' => $resultIds, 'results' => $publicResults,
         ])]],
-            $deadline, false);
+            $deadline, false, $maxOutputTokens);
         foreach ($final->parts as $part) {
             $fields = get_object_vars($part);
             if (array_diff_key($fields, ['text' => true, 'thought' => true, 'thoughtSignature' => true])
@@ -193,7 +236,7 @@ final class GeminiProvider implements AssistantProvider
         if (array_diff_key($required, $decision)) {
             throw AssistantFailure::invalidResponse('final_schema', 'missing_required_field');
         }
-        if (array_diff_key($decision, $required + ['attributes' => true])) {
+        if (array_diff_key($decision, $required + ['attributes' => true, 'guidanceTopic' => true, 'preferenceFocus' => true])) {
             throw AssistantFailure::invalidResponse('final_schema', 'additional_property');
         }
         if (!is_string($decision['language']) || !is_string($decision['kind']) || !is_array($decision['resultIds'])
@@ -209,6 +252,16 @@ final class GeminiProvider implements AssistantProvider
     public function metrics(): array
     {
         return $this->usage + ['responseId' => $this->responseId];
+    }
+
+    public function upstreamOutcome(): array
+    {
+        return ['upstreamStatus' => $this->upstreamStatus, 'finishReason' => $this->finishReason];
+    }
+
+    public function modelName(): string
+    {
+        return $this->model;
     }
 
     public function observations(): array
@@ -232,8 +285,38 @@ final class GeminiProvider implements AssistantProvider
         return trim($text);
     }
 
+    private function generateWithRecovery(array $payload, int $deadline, bool $tools, int $configuredCap): stdClass
+    {
+        try {
+            return $this->generate($payload, $deadline, $tools);
+        } catch (AssistantFailure $failure) {
+            $currentCap = $payload['generationConfig']['maxOutputTokens'];
+            $retryCap = min($configuredCap, 640, 2 * $currentCap);
+            if ($failure->validationReason !== 'truncated_at_token_limit' || $this->retriedTruncation
+                || $this->budget === null || $retryCap <= $currentCap
+                || $this->usage['requests'] >= $this->maxRequests
+                || $deadline - hrtime(true) < self::RETRY_MIN_MS * 1_000_000) {
+                throw $failure;
+            }
+            $this->retriedTruncation = true;
+            $payload['generationConfig']['maxOutputTokens'] = $retryCap;
+            try {
+                return $this->generate($payload, $deadline, $tools);
+            } catch (AssistantFailure $retryFailure) {
+                if (in_array($retryFailure->safeCode, ['provider_rate_limited', 'provider_budget_exhausted'], true)
+                    && $retryFailure->diagnostic === []) {
+                    throw $failure;
+                }
+                throw $retryFailure;
+            }
+        }
+    }
+
     private function generate(array $payload, int $deadline, bool $tools): stdClass
     {
+        if ($this->usage['requests'] >= $this->maxRequests) {
+            throw new AssistantFailure('tool_limit', validationStage: 'provider_requests', validationReason: 'turn_request_cap');
+        }
         $stage = $tools ? 'discovery_envelope' : 'final_envelope';
         $json = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         $remaining = intdiv($deadline - hrtime(true), 1_000_000);
@@ -246,6 +329,7 @@ final class GeminiProvider implements AssistantProvider
         $this->budget?->reserve();
         $this->usage['requests']++;
         $this->usage['toolRequests'] += (int) $tools;
+        $this->finishReason = $this->upstreamStatus = null;
         $start = hrtime(true);
         try {
             $response = ($this->send)(
@@ -253,6 +337,7 @@ final class GeminiProvider implements AssistantProvider
                 ['Content-Type: application/json', 'x-goog-api-key: ' . $this->key], $json, $remaining
             );
             $status = $response['status'];
+            $this->upstreamStatus = $status;
             if ($status !== 200) {
                 if ($status === 429) {
                     $this->usage['rateLimits']++;
@@ -301,6 +386,9 @@ final class GeminiProvider implements AssistantProvider
             }
             $candidate = $candidates[0] ?? null;
             $reason = $candidate->finishReason ?? null;
+            $this->finishReason = in_array($reason, ['STOP', 'MAX_TOKENS', 'SAFETY', 'BLOCKLIST', 'PROHIBITED_CONTENT',
+                'SPII', 'RECITATION', 'MALFORMED_FUNCTION_CALL', 'UNEXPECTED_TOOL_CALL', 'OTHER'], true)
+                ? $reason : ($reason === null ? null : 'unrecognized');
             if (isset($data->promptFeedback->blockReason)
                 || in_array($reason, ['SAFETY', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'RECITATION'], true)) {
                 throw new AssistantFailure('provider_blocked');
@@ -310,6 +398,7 @@ final class GeminiProvider implements AssistantProvider
                 throw AssistantFailure::invalidResponse($stage, 'empty_candidates');
             }
             if ($reason !== 'STOP') {
+                $this->usage['truncations'] += (int) ($reason === 'MAX_TOKENS');
                 throw AssistantFailure::invalidResponse($stage, $reason === 'MAX_TOKENS' ? 'truncated_at_token_limit' : 'invalid_finish_reason');
             }
             if (!$content instanceof stdClass) {

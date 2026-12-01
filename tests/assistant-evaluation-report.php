@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/../backend/assistant/GeminiBudget.php';
+
 function evaluationCases(string $dataset, ?string $group, string $local): array
 {
     $fixture = $dataset === 'base' ? 'assistant-multilingual.json' : 'assistant-gemini-challenges.json';
@@ -25,34 +27,7 @@ function evaluationCases(string $dataset, ?string $group, string $local): array
 
 function evaluationBudget(string $path, array $config): array
 {
-    $ledger = [];
-    if (is_file($path)) {
-        $handle = fopen($path, 'rb');
-        if ($handle === false) {
-            throw new RuntimeException('Cannot read the shared request ledger.');
-        }
-        try {
-            if (!flock($handle, LOCK_SH | LOCK_NB)) {
-                throw new RuntimeException('The request ledger is busy.');
-            }
-            $raw = stream_get_contents($handle);
-            $ledger = $raw === '' ? [] : json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
-            if ($raw !== '' && (!is_array($ledger) || !is_string($ledger['day'] ?? null)
-                || !is_int($ledger['count'] ?? null) || $ledger['count'] < 0 || !is_array($ledger['recent'] ?? null))) {
-                throw new RuntimeException('Invalid shared request ledger.');
-            }
-        } finally {
-            fclose($handle);
-        }
-    }
-    $now = new DateTimeImmutable('now', new DateTimeZone('America/Los_Angeles'));
-    $day = $now->format('Y-m-d');
-    $used = ($ledger['day'] ?? null) === $day ? $ledger['count'] : 0;
-    $recent = array_values(array_filter($ledger['recent'] ?? [], static fn ($time) => is_int($time) && $time > $now->getTimestamp() - 60));
-    sort($recent);
-    return ['day' => $day, 'used' => $used, 'dailyCap' => $config['geminiDailyRequests'],
-        'dailyRemaining' => max(0, $config['geminiDailyRequests'] - $used),
-        'minuteCap' => $config['geminiRequestsPerMinute'], 'recent' => $recent, 'timestamp' => $now->getTimestamp()];
+    return GeminiBudget::fromConfig($path, $config)->snapshot();
 }
 
 function evaluationReport(array $cases, array $seen, array $batchCaseIds, ?array $interrupted,
@@ -116,7 +91,7 @@ function evaluationReport(array $cases, array $seen, array $batchCaseIds, ?array
     sort($times);
     $percentile = static fn (float $p): ?int => $times === [] ? null : $times[(int) ceil(count($times) * $p) - 1];
     if ($budget !== null) {
-        unset($budget['recent'], $budget['timestamp']);
+        unset($budget['recent'], $budget['globalRecent'], $budget['timestamp']);
     }
     $passed = count($seen) - count($failures);
     return [

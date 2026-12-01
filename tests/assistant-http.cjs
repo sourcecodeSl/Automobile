@@ -87,6 +87,7 @@ async function run() {
         ['what are the vehicles under 10000000', 'en', [], true],
         ['රුපියල් මිලියන 10 හෝ ඊට අඩු වාහන මොනවාද?', 'si', [row], false],
         ['Laksha 100 ta aduwen cars monawada thiyenne?', 'singlish', [row], false],
+        ['laksa 100 ta adu wahana monada thiyenne', 'singlish', [row], false],
         ['ලක්ෂ 100ට අඩු cars ටික show කරන්න.', 'mixed', [row], false],
         ['Show vehicles below 1 million.', 'en', [], false],
       ]
@@ -98,9 +99,110 @@ async function run() {
         assert.equal(body.language, language, message)
         assert.deepEqual(body.vehicles.map(({ id, title, price, mileage, status }) =>
           ({ id, title, price, mileage, status })), rows, message)
-        if (rows.length) assert.ok(body.message.includes(row.price))
+        if (rows.length) assert.ok(body.message.includes('8,750,000.00'))
+        assert.doesNotMatch(body.message, /#\d+/)
         console.log('PASS: budget HTTP', message, '| cards', body.vehicles.map(car => car.id).join(',') || 'none')
       }
+      const pending = await request('assistant.php', post(JSON.stringify({ message: 'Mage budget eka 100' })))
+      assert.equal((await pending.json()).clarificationRequired, true)
+      const cookie = pending.headers.get('set-cookie').split(';')[0]
+      const next = post(JSON.stringify({ message: 'laksha 100' }))
+      const resolved = await request('assistant.php', { ...next, headers: { ...next.headers, Cookie: cookie } })
+      const reply = await resolved.json()
+      assert.deepEqual(reply.vehicles.map(vehicle => vehicle.id), [row.id])
+      assert.equal(reply.language, 'singlish')
+      assert.equal(reply.clarificationRequired, false)
+      const availability = post(JSON.stringify({ message: 'eka thama thiyenawada?' }))
+      const checked = await request('assistant.php', { ...availability, headers: { ...availability.headers, Cookie: cookie } })
+      const current = await checked.json()
+      assert.equal(current.language, 'singlish')
+      assert.equal(current.message, 'E wahane dan available.')
+      assert.deepEqual(current.vehicles, [])
+      let adviceCookie
+      const adviceTurns = [
+        ['Hi', /Welcome/, undefined],
+        ['laksa 100 ta adu wahana monada thiyenne', /8,750,000.00/, undefined],
+        ['mileage eka keeyada', /Me Toyota Aqua eke mileage eka 38,000 km/, false],
+        ['mata office yannath family ekka trip yannath hoda car ekak recommend karanna', /Hybrid.*Automatic.*38,000 km.*1,250,000.00.*kee denek/s, undefined],
+        ['mata office yannath family ekka trip yannath hoda car ekak recommend karanna', /Family trip walata meka galapenawada/, false],
+        ['price eka keeyada', /Me Toyota Aqua eke price eka LKR 8,750,000.00/, false],
+      ]
+      for (const [message, expected, showCards] of adviceTurns) {
+        const req = post(JSON.stringify({ message }))
+        const response = await request('assistant.php', adviceCookie ? { ...req, headers: { ...req.headers, Cookie: adviceCookie } } : req)
+        assert.equal(response.status, 200)
+        adviceCookie ??= response.headers.get('set-cookie').split(';')[0]
+        const result = await response.json()
+        assert.match(result.message, expected)
+        assert.equal(result.showVehicleCards, showCards)
+        assert.ok(result.vehicles.every(vehicle => vehicle.id === row.id))
+      }
+      console.log('PASS: exact Singlish sales transcript, budget, verified reasons, repeat handling and card presentation')
+      let profileCookie
+      for (const [question, language, evidence, ids] of [
+        ['mata wife ekai lamai dennai innawa. laksha 100 budget ekata hoda car ekak monada?', 'singlish', /family eke 4 denek.*Toyota Aqua.*1,250,000.00/s, [7]],
+        ['mama dawasakata 60km withara drive karanawa. mata galapena car ekak monada?', 'singlish', /60 km.*running cost.*38,000 km/s, []],
+        ['petrol cost eka adu karaganna mata mona wage car ekakda hoda?', 'singlish', /real fuel use.*battery condition.*60 km/s, []],
+        ['why do you recommend Aqua for me?', 'en', /family of 4.*60 km.*1,250,000.00.*fuel-cost goal.*unverified/s, []],
+        ['Why do you recommend Honda for me?', 'en', /Which listing/, []],
+      ]) {
+        const req = post(JSON.stringify({ message: question }))
+        const response = await request('assistant.php', profileCookie ? { ...req, headers: { ...req.headers, Cookie: profileCookie } } : req)
+        assert.equal(response.status, 200)
+        profileCookie ??= response.headers.get('set-cookie').split(';')[0]
+        const result = await response.json()
+        assert.equal(result.language, language)
+        assert.match(result.message, evidence)
+        assert.deepEqual(result.vehicles.map(vehicle => vehicle.id), ids)
+      }
+      console.log('PASS: exact needs-profile dialogue, general guidance, English explanation and unknown model clarification')
+      let planningCookie
+      const familyPlanning = 'mata wife ekai lamai dennai innawa. family ekata hoda car ekak one'
+      for (const [question, evidence, ids, inquiryId] of [
+        ['Hi', /Welcome to D&N Automart/, []],
+        [familyPlanning, /approximate budget eka/, []],
+        [familyPlanning, /Approximate maximum ekak/, []],
+        ['mama dawasakata 60km withara drive karanawa', /60 km.*running cost/s, []],
+        ['ai e car eka mata recommend karanne?', /Mona listing eka/, []],
+        ['family trip yanna luggage space eka athida?', /Mona listing eka/, []],
+        ['test drive ekak ganna puluwanda?', /Inquiry eka yawanna kalin/, []],
+        ['laksha 100', /8,750,000.00/, [7]],
+        ['family trip yanna luggage space eka athida?', /Toyota Aqua eke boot space eka confirm wela naha/, []],
+        ['test drive ekak ganna puluwanda?', /Toyota Aqua ekata inquiry/, [], 7],
+      ]) {
+        const req = post(JSON.stringify({ message: question }))
+        const response = await request('assistant.php', planningCookie ? { ...req, headers: { ...req.headers, Cookie: planningCookie } } : req)
+        assert.equal(response.status, 200, question)
+        planningCookie ??= response.headers.get('set-cookie').split(';')[0]
+        const result = await response.json()
+        assert.match(result.message, evidence, question)
+        assert.deepEqual(result.vehicles.map(vehicle => vehicle.id), ids)
+        assert.equal(result.inquiryVehicleId, inquiryId)
+      }
+      console.log('PASS: reported no-budget exchange, direct luggage answer and verified inquiry target')
+      for (const [language, question, mileage, limitation] of [
+        ['en', 'Recommend a car for commuting to work and family trips', 'What is its mileage?', /don’t have verified seating/],
+        ['si', 'කාර්යාලයට යන්නත් පවුලේ අය එක්ක ගමන් යන්නත් හොඳ වාහනයක් නිර්දේශ කරන්න', 'ඒ වාහනයේ ධාවන දුර කීයද?', /ආසන ගණන/],
+        ['mixed', 'මට office යන්නයි family trips යන්නයි හොඳ car එකක් recommend කරන්න', 'ඒකේ mileage එක කීයද?', /Seats, luggage space/],
+      ]) {
+        const seed = await request('assistant.php', post(JSON.stringify({ message: 'Find Toyota cars under 10 million' })))
+        const sessionCookie = seed.headers.get('set-cookie').split(';')[0]
+        const ask = async message => {
+          const req = post(JSON.stringify({ message }))
+          return (await request('assistant.php', { ...req, headers: { ...req.headers, Cookie: sessionCookie } })).json()
+        }
+        const recommendation = await ask(question)
+        assert.equal(recommendation.language, language)
+        assert.equal(recommendation.clarificationRequired, true)
+        assert.match(recommendation.message, limitation)
+        assert.match(recommendation.message, /1,250,000.00/)
+        assert.deepEqual(recommendation.vehicles.map(vehicle => vehicle.id), [row.id])
+        const detail = await ask(mileage)
+        assert.equal(detail.language, language)
+        assert.match(detail.message, /38,000/)
+        assert.equal(detail.showVehicleCards, false)
+      }
+      console.log('PASS: English, Sinhala and mixed lifestyle advice with same-session text-only follow-ups')
       if (process.argv.includes('--browser')) {
         const child = spawn(process.execPath, ['tests/assistant-frontend.cjs', 'http://127.0.0.1:5173', base + 'assistant.php'],
           { cwd: root, stdio: 'inherit' })
@@ -192,7 +294,7 @@ async function run() {
       assert.equal(firstReply.requestId, first.headers.get('x-request-id'))
       assert.equal(firstReply.language, 'en')
       assert.ok(firstReply.vehicles.every(row => row.make === 'Toyota' && row.status === 'available'))
-      assert.ok(firstReply.vehicles.length > 0 && firstReply.message.includes(firstReply.vehicles[0].price))
+      assert.ok(firstReply.vehicles.length > 0 && firstReply.message.includes('8,750,000.00'))
       const setCookie = first.headers.get('set-cookie')
       assert.match(setCookie, /dn_assistant=.+HttpOnly; SameSite=Lax/i)
       const cookie = setCookie.split(';')[0]
@@ -201,7 +303,7 @@ async function run() {
       const detail = await follow.json()
       assert.equal(detail.language, 'mixed')
       assert.equal(detail.vehicles[0].id, firstReply.vehicles[0].id)
-      assert.ok(detail.message.includes(String(firstReply.vehicles[0].mileage)))
+      assert.ok(detail.message.includes(firstReply.vehicles[0].mileage.toLocaleString('en-LK')))
       for (const isolatedCookie of [undefined, 'dn_assistant=forgedvalue']) {
         const isolated = await chat('ඒකේ mileage එක කීයද?', isolatedCookie)
         assert.equal(isolated.status, 200)
@@ -261,10 +363,78 @@ async function run() {
     }, true)
   }
   if (process.argv.includes('--gemini')) {
-    await withServer('1', { AI_PROVIDER: 'gemini', GEMINI_API_KEY: '', AI_GEMINI_SYNTHETIC_ONLY: '1', AI_GEMINI_DAILY_REQUESTS: '3' },
-      async request => {
+    await withServer('1', { AI_PROVIDER: 'gemini', GEMINI_API_KEY: '', AI_GEMINI_SYNTHETIC_ONLY: '1',
+      AI_GEMINI_DAILY_REQUESTS: '3', AI_GEMINI_DIAGNOSTICS: '1' }, async (request, sessions, logs) => {
+        const firstBuyer = await request('assistant.php', post(JSON.stringify({ message: 'Hi, mama first time car ekak ganna balanne' })))
+        assert.equal(firstBuyer.status, 200)
+        const firstBuyerReply = await firstBuyer.json()
+        assert.equal(firstBuyerReply.language, 'singlish')
+        assert.match(firstBuyerReply.message, /budget/i)
+        assert.equal(firstBuyerReply.clarificationRequired, true)
+        assert.deepEqual(firstBuyerReply.vehicles, [])
+        assert.ok(logs().includes('Gemini usage ' + firstBuyerReply.requestId + ' {"requests":0,'))
+        console.log('PASS: screenshot first-time buyer opener returns a Singlish budget question with zero Gemini requests')
+        const opener = await request('assistant.php', post(JSON.stringify({ message: 'Hi, mata wahana ekak balanna one' })))
+        assert.equal(opener.status, 200)
+        const hello = await opener.json()
+        assert.equal(hello.requestId, opener.headers.get('x-request-id'))
+        assert.equal(hello.language, 'singlish')
+        assert.match(hello.message, /^Hi!.*budget/i)
+        assert.equal(hello.clarificationRequired, true)
+        assert.deepEqual(hello.vehicles, [])
+        assert.ok(logs().includes('Gemini usage ' + hello.requestId + ' {"requests":0,"inputTokens":0,"outputTokens":0,"thinkingTokens":0'))
+        const answer = post(JSON.stringify({ message: 'laksha 90 wage' }))
+        const afterHello = await request('assistant.php', { ...answer,
+          headers: { ...answer.headers, Cookie: opener.headers.get('set-cookie').split(';')[0] } })
+        assert.equal(afterHello.status, 200)
+        const filtered = await afterHello.json()
+        assert.deepEqual(filtered.vehicles.map(vehicle => vehicle.id), [7])
+        assert.ok(logs().includes('Gemini usage ' + filtered.requestId + ' {"requests":0,"inputTokens":0,"outputTokens":0,"thinkingTokens":0'))
+        console.log('PASS: exact purchase opener and budget follow-up, zero Gemini requests')
+        const local = await request('assistant.php', post(JSON.stringify({ message: 'Show available Toyota cars under 10 million.' })))
+        assert.equal(local.status, 200)
+        const grounded = await local.json()
+        assert.deepEqual(grounded.vehicles.map(row => [row.id, row.price]), [[7, '8750000.00']])
+        assert.ok(logs().includes('Gemini usage ' + grounded.requestId + ' {"requests":0,"inputTokens":0,"outputTokens":0,"thinkingTokens":0'))
+        const approximate = await request('assistant.php', post(JSON.stringify({ message: 'laksha 90 wage budget ekak thiyenne' })))
+        assert.equal(approximate.status, 200)
+        const budgetReply = await approximate.json()
+        assert.equal(budgetReply.language, 'singlish')
+        assert.match(budgetReply.message, /LKR 9,000,000.00 wage/)
+        assert.deepEqual(budgetReply.vehicles.map(vehicle => vehicle.id), [7])
+        assert.ok(logs().includes('Gemini usage ' + budgetReply.requestId + ' {"requests":0,"inputTokens":0,"outputTokens":0,"thinkingTokens":0'))
+        const fuel = post(JSON.stringify({ message: 'petrol walata loku ganak yan nathi car ekak one' }))
+        const fuelReply = await request('assistant.php', { ...fuel,
+          headers: { ...fuel.headers, Cookie: approximate.headers.get('set-cookie').split(';')[0] } })
+        assert.equal(fuelReply.status, 200)
+        const fuelAdvice = await fuelReply.json()
+        assert.equal(fuelAdvice.language, 'singlish')
+        assert.deepEqual(fuelAdvice.vehicles, [])
+        assert.match(fuelAdvice.message, /Toyota Aqua.*8,750,000.00/s)
+        assert.match(fuelAdvice.message, /actual fuel use.*confirm wela naha/i)
+        assert.ok(logs().includes('Gemini usage ' + fuelAdvice.requestId + ' {"requests":0,"inputTokens":0,"outputTokens":0,"thinkingTokens":0'))
+        const cookie = local.headers.get('set-cookie').split(';')[0]
+        const consumptionRequest = post(JSON.stringify({ message: 'meka litre ekakata km keeyak karanawada?' }))
+        const consumption = await request('assistant.php', { ...consumptionRequest,
+          headers: { ...consumptionRequest.headers, Cookie: cookie } })
+        assert.equal(consumption.status, 200)
+        const economy = await consumption.json()
+        assert.equal(economy.language, 'singlish')
+        assert.deepEqual(economy.vehicles, [])
+        assert.match(economy.message, /Toyota Aqua.*actual fuel economy.*confirm karanna ba/)
+        assert.doesNotMatch(economy.message, /\d+\s*km\s*\/\s*l\b/i)
+        assert.ok(logs().includes('Gemini usage ' + economy.requestId + ' {"requests":0,"inputTokens":0,"outputTokens":0,"thinkingTokens":0'))
+        console.log('PASS: incident replay in the same PHP session with restricted MySQL:', economy.message)
+        const lifestyle = post(JSON.stringify({ message: 'Recommend a car for commuting to work and family trips' }))
+        const advice = await request('assistant.php', { ...lifestyle, headers: { ...lifestyle.headers, Cookie: cookie } })
+        assert.equal(advice.status, 200)
+        const shortlist = await advice.json()
+        assert.match(shortlist.message, /1,250,000.00/)
+        assert.ok(logs().includes('Gemini usage ' + shortlist.requestId + ' {"requests":0,"inputTokens":0,"outputTokens":0,"thinkingTokens":0'))
+        const complex = post(JSON.stringify({ message: 'Recommend a car for my family with automatic transmission and room for two bicycles' }))
+        await error(request, { ...complex, headers: { ...complex.headers, Cookie: cookie } }, 503, 'provider_not_configured')
         await error(request, post(JSON.stringify({ message: 'Synthetic test' })), 503, 'provider_not_configured')
-        console.log('PASS: Gemini-selected HTTP endpoint fails closed without a key')
+        console.log('PASS: recognized HTTP search completes with zero calls and tokens, while a model-required turn fails closed without a key')
       })
     await withServer('1', { AI_TEST_GEMINI_WIRE: '1' }, async request => {
       const response = await request('assistant.php', post(JSON.stringify({ message: 'Toyota Aqua thiyenawada?' })))
@@ -274,7 +444,7 @@ async function run() {
       assert.ok(body.vehicles.some(row => row.title === 'Demo Toyota Aqua' && row.price === '8750000.00'))
       assert.ok(body.vehicles.every(row => row.status === 'available' && row.title !== 'Demo Honda Fit'))
       assert.ok(body.vehicles.some(row => row.title === 'Demo Toyota Aqua' && row.mileage === 38000))
-      assert.ok(body.message.includes('8750000.00'))
+      assert.ok(body.message.includes('8,750,000.00'))
       assert.doesNotMatch(JSON.stringify(body), /mock-key|fixture-signature|fixture-call/)
       console.log('PASS: PHP chat endpoint with mocked Gemini HTTP and actual restricted MySQL returned grounded Singlish results')
     }, true)
@@ -291,6 +461,70 @@ async function run() {
         }, true)
     }
     console.log('PASS: restricted MySQL tool flow rejects invalid final decisions with sanitized local diagnostics')
+    for (const [language, message, action, expected] of [
+      ['en', 'Morning, we are finally in a position to replace our runabout.', 'ask_budget', /what budget/i],
+      ['si', 'ගෙදරට අලුතින් වාහනයක් ගන්න හිතාගෙන ඉන්නේ.', 'ask_budget', /මිල සීමාව/],
+      ['singlish', 'hello, dan nam gedarata deyak aran denna kale hari wage', 'ask_budget', /budget eka/i],
+      ['mixed', 'වැඩට යද්දි running costs ගැන හිතෙනවා, මොන පැත්තෙන් පටන් ගන්නද?', 'confirm_fuel_economy', /fuel/i],
+      ['singlish', 'Hello, oyala laga cars balanna puluwanda?', 'offer_inventory', /^Hi!.*pennanna puluwan/i],
+      ['en', 'Hello, would it be okay to look around your stock first?', 'offer_inventory', /^Hi!.*show you/i],
+    ]) {
+      const decision = { action, language, includeGreeting: /^(morning|hello)/i.test(message) }
+      await withServer('1', { AI_TEST_GEMINI_WIRE: '1', AI_TEST_SEMANTIC: JSON.stringify(decision),
+        AI_GEMINI_DIAGNOSTICS: '1', AI_GEMINI_TRACE_TOOLS: '1' }, async (request, sessions, logs) => {
+        const response = await request('assistant.php', post(JSON.stringify({ message })))
+        assert.equal(response.status, 200)
+        const result = await response.json()
+        assert.equal(result.language, language)
+        assert.equal(result.clarificationRequired, true)
+        assert.match(result.message, expected)
+        assert.deepEqual(result.vehicles, [])
+        const usage = logs().split(/\r?\n/).find(line => line.includes('Gemini usage ' + result.requestId + ' '))
+        assert.match(usage, /"requests":1,.*"inputTokens":22,.*"outputTokens":3,.*"thinkingTokens":4,.*"tools":\[\]/)
+        assert.match(logs().split(/\r?\n/).find(line => line.includes('Assistant turn ' + result.requestId + ' ')),
+          /"route":"gemini".*"upstreamStatus":200,"finishReason":"STOP"/)
+        if (message === 'Hello, oyala laga cars balanna puluwanda?') {
+          console.log('Incident transport fixture:', JSON.stringify({ requestId: result.requestId, message: result.message }))
+        }
+      }, true)
+    }
+    await withServer('1', { AI_TEST_GEMINI_WIRE: '1', AI_TEST_SEMANTIC: JSON.stringify({
+      action: 'offer_inventory', language: 'singlish', needsInventory: 'private-fixture-sentinel',
+    }), AI_GEMINI_DIAGNOSTICS: '1' }, async (request, sessions, logs) => {
+      const response = await request('assistant.php', post(JSON.stringify({ message: 'Could I browse your stock?' })))
+      assert.equal(response.status, 502)
+      const body = await response.json()
+      assert.equal(body.error.code, 'invalid_provider_response')
+      assert.equal(body.error.message, 'I couldn’t finish that reply. Could you try again?')
+      assert.equal(body.requestId, response.headers.get('x-request-id'))
+      assert.ok(logs().includes('Assistant validation ' + body.requestId + ' {"stage":"semantic_wire","reason":"unexpected_field"}'))
+      assert.doesNotMatch(logs(), /private-fixture-sentinel/)
+    }, true)
+    await withServer('1', { AI_TEST_GEMINI_WIRE: '1', AI_TEST_SEMANTIC: '"repeat"',
+      AI_GEMINI_DIAGNOSTICS: '1' }, async (request, sessions, logs) => {
+      const response = await request('assistant.php', post(JSON.stringify({ message: 'Which brands might be worth a look in your lineup?' })))
+      assert.equal(response.status, 200)
+      const result = await response.json()
+      assert.equal(result.requestId, response.headers.get('x-request-id'))
+      assert.match(result.message, /Toyota/)
+      assert.deepEqual(result.vehicles, [])
+      assert.match(logs(), /"requests":3,"toolRequests":2/)
+    }, true)
+    console.log('PASS: semantic wire fixtures and bounded duplicate recovery from verified inventory')
+    await withServer('1', { AI_TEST_GEMINI_WIRE: '1', AI_TEST_SEMANTIC: JSON.stringify({
+      action: 'explain_vehicle_attribute', language: 'en', vehicleAttribute: 'fuel',
+    }), AI_GEMINI_DIAGNOSTICS: '1' }, async (request, sessions, logs) => {
+      const seed = await request('assistant.php', post(JSON.stringify({ message: 'Show Toyota cars under 10 million.' })))
+      const cookie = seed.headers.get('set-cookie').split(';')[0]
+      const req = post(JSON.stringify({ message: 'Would I be at the pump a lot with the one above?' }))
+      const response = await request('assistant.php', { ...req, headers: { ...req.headers, Cookie: cookie } })
+      assert.equal(response.status, 200)
+      const reply = await response.json()
+      assert.deepEqual(reply.vehicles, [])
+      assert.match(reply.message, /Toyota Aqua.*doesn’t verify its actual fuel economy/)
+      assert.match(logs().split(/\r?\n/).find(line => line.includes('Gemini usage ' + reply.requestId + ' ')), /"requests":1,/)
+    }, true)
+    console.log('PASS: semantic vehicle-attribute action routes unfamiliar wording to a grounded reply')
   }
 }
 

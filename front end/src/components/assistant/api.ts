@@ -29,6 +29,8 @@ export const replySchema = z.object({
     reasons: z.array(z.string().min(1).max(240)).min(1).max(6),
   })).max(25).optional(),
   handover: z.literal(true).optional(),
+  inquiryVehicleId: z.number().int().positive().max(9999999999).optional(),
+  showVehicleCards: z.literal(false).optional(),
 });
 export type Vehicle = z.infer<typeof vehicleSchema>;
 export type Reply = z.infer<typeof replySchema>;
@@ -39,7 +41,7 @@ export interface ChatClient {
 }
 
 export class ChatError extends Error {
-  constructor(message: string, readonly retryAfter = 0, readonly retryable = false) {
+  constructor(message: string, readonly retryAfter = 0, readonly retryable = false, readonly requestId?: string) {
     super(message);
   }
 }
@@ -102,18 +104,37 @@ async function readJson(response: Response): Promise<unknown> {
 
 async function checkResponse(response: Response) {
   if (response.ok) return;
-  const payload = await readJson(response) as { error?: { code?: unknown } } | null;
+  const payload = await readJson(response) as { error?: { code?: unknown; message?: unknown } } | null;
   const code = payload?.error?.code;
+  const headerId = response.headers.get('X-Request-Id');
+  const requestId = headerId && /^[a-f0-9]{32}$/.test(headerId) ? headerId : undefined;
   const retry = parseRetryAfter(response.headers.get('Retry-After'));
+  const language = response.headers.get('X-Assistant-Response-Language');
+  const localized = language === 'si' || language === 'singlish' || language === 'mixed' ? {
+    si: ['දැනට ඉල්ලීම් වැඩියි. ටික වේලාවකින් නැවත උත්සාහ කරන්න.',
+      'දැනට ඒ තොරතුරු පරීක්ෂා කරන්න බැහැ. ටික වේලාවකින් නැවත අහන්න හෝ අපේ විකුණුම් කණ්ඩායම අමතන්න.'],
+    singlish: ['Danata requests wadi. Tika welawakin ayeth try karanna.',
+      'Danata e details check karanna ba. Tika welawakin ayeth ahanna, nathnam sales team ekata katha karanna.'],
+    mixed: ['දැනට requests වැඩියි. ටික වේලාවකින් ආයෙත් try කරන්න.',
+      'දැනට ඒ details check කරන්න බැහැ. ටික වේලාවකින් ආයෙත් අහන්න හෝ sales team එක අමතන්න.'],
+  }[language] : undefined;
   if (response.status === 429 || code === 'provider_rate_limited') {
-    throw new ChatError('Too many requests. Please try again shortly.', retry || 30, true);
+    throw new ChatError(localized?.[0] ?? 'Too many requests. Please try again shortly.', retry || 30, true, requestId);
+  }
+  if (code === 'invalid_provider_response' || code === 'provider_timeout' || code === 'tool_limit') {
+    const message = payload?.error?.message;
+    throw new ChatError(typeof message === 'string' && message.length <= 300 && message.trim()
+      ? message : 'The assistant could not complete that request.', retry, false, requestId);
+  }
+  if (response.status >= 500 && localized) {
+    throw new ChatError(code === 'provider_budget_exhausted' ? localized[0] : localized[1], retry, false, requestId);
   }
   if (response.status === 504) throw new ChatError('The request took too long. Please try again when ready.');
   if (response.status === 413 || response.status === 422) throw new ChatError('Please check your message length and try again.');
   if (code === 'assistant_disabled' || code === 'chat_not_implemented' || code === 'provider_budget_exhausted') {
-    throw new ChatError('The assistant is currently unavailable.', retry);
+    throw new ChatError('The assistant is currently unavailable.', retry, false, requestId);
   }
-  throw new ChatError('The assistant is temporarily unavailable. Please try again later.', retry);
+  throw new ChatError('The assistant is temporarily unavailable. Please try again later.', retry, false, requestId);
 }
 
 export const phpChat: ChatClient = {

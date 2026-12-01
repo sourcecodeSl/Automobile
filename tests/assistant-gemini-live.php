@@ -7,7 +7,7 @@ require __DIR__ . '/../backend/assistant/config.php';
 require __DIR__ . '/../backend/assistant/GeminiProvider.php';
 require __DIR__ . '/../backend/assistant/AssistantConversation.php';
 
-const DAY5_RELEASE_CANDIDATE_REPORT_PREFIX = 'gemini-eval-day5-v4-';
+const DAY5_RELEASE_CANDIDATE_REPORT_PREFIX = 'gemini-eval-day5-v5-';
 
 // This entry point is run only by the disposable local MySQL harness.
 $database = getenv('AUTOMOBILE_TEST_DB');
@@ -31,7 +31,7 @@ if (!in_array($config['model'], $group === null ? [GeminiProvider::FLASH_LITE_MO
     : [GeminiProvider::FLASH_LITE_MODEL, GeminiProvider::MODEL], true)) {
     throw new RuntimeException('Select a supported evaluation model.');
 }
-[$dailyCap, $minuteCap] = $config['model'] === GeminiProvider::MODEL ? [20, 5] : [350, 10];
+[$dailyCap, $minuteCap] = $config['model'] === GeminiProvider::MODEL ? [15, 4] : [350, 10];
 if ($config['geminiDailyRequests'] > $dailyCap || $config['geminiRequestsPerMinute'] > $minuteCap) {
     throw new RuntimeException('The configured limits exceed the approved local evaluation profile.');
 }
@@ -102,12 +102,10 @@ function runEvaluationGroup(?string $group, string $local, array $config, PDO $p
     $interrupted = null;
     $batchCaseIds = [];
     $worstCaseCalls = $config['maxToolRounds'] + 2;
-    $dailyMargin = 5;
+    $dailyMargin = GeminiBudget::DAILY_RESERVE;
     $ledgerPath = $local . 'gemini-budget.json';
     $batchPath = $prefix . '-batches.jsonl';
     $finalPath = $prefix . '-final.jsonl';
-    $providerConfig = $config;
-    $providerConfig['geminiDailyRequests'] -= $dailyMargin;
     $writeBatch = static function () use ($cases, &$seen, &$batchCaseIds, &$interrupted, $ledgerPath, $config, $dataset, $batchPath, $metadata): void {
         $summary = evaluationReport($cases, $seen, $batchCaseIds, $interrupted,
             evaluationBudgetSnapshot($ledgerPath, $config), $dataset) + $metadata;
@@ -132,18 +130,21 @@ function runEvaluationGroup(?string $group, string $local, array $config, PDO $p
             }
             while (true) {
                 $budget = evaluationBudget($ledgerPath, $config);
-                if ($budget['dailyRemaining'] < $worstCaseCalls + $dailyMargin) {
+                if ($budget['dailyRemaining'] < $worstCaseCalls) {
                     $interrupted = ['id' => $case['id'], 'code' => 'evaluation_budget_margin',
                         'dailyRemaining' => $budget['dailyRemaining']];
                     break 2;
                 }
-                $waitIndex = count($budget['recent']) - ($config['geminiRequestsPerMinute'] - $worstCaseCalls) - 1;
-                if ($waitIndex < 0) {
+                $wait = max(
+                    GeminiBudget::minuteWait($budget['recent'], $budget['minuteCap'], $worstCaseCalls, $budget['timestamp']),
+                    GeminiBudget::minuteWait($budget['globalRecent'], $budget['globalMinuteCap'], $worstCaseCalls, $budget['timestamp']),
+                );
+                if ($wait === 0) {
                     break;
                 }
-                sleep(max(1, $budget['recent'][$waitIndex] + 61 - $budget['timestamp']));
+                sleep($wait);
             }
-            $provider = GeminiProvider::fromConfig($providerConfig, true);
+            $provider = GeminiProvider::fromConfig($config, true);
             $state = ['listingIds' => $case['context']['selected_ids'] ?? [], 'filters' => $case['context']['filters'] ?? []];
             $start = hrtime(true);
             $checks = [];
@@ -193,14 +194,20 @@ function runEvaluationGroup(?string $group, string $local, array $config, PDO $p
                 $checks['facts'] = true;
                 foreach ($case['required_answer_facts'] ?? [] as $fact) {
                     foreach (['price', 'amount', 'min_price', 'max_price', 'year', 'mileage'] as $field) {
-                        if (isset($fact[$field]) && !str_contains($reply['message'], (string) $fact[$field])) {
+                        $display = match ($field) {
+                            'year' => (string) ($fact[$field] ?? ''),
+                            'mileage' => isset($fact[$field]) ? number_format((int) $fact[$field]) : '',
+                            default => isset($fact[$field]) ? LkrPrice::display((string) $fact[$field]) : '',
+                        };
+                        if (isset($fact[$field]) && !str_contains($reply['message'], $display)) {
                             $checks['facts'] = false;
                         }
                     }
                     foreach (['year', 'mileage'] as $field) {
                         if (isset($fact[$field])) {
                             $checks['requestedAttributes'] = ($checks['requestedAttributes'] ?? true)
-                                && preg_match('/(?<![0-9])' . preg_quote((string) $fact[$field], '/') . '(?![0-9])/', $reply['message']) === 1;
+                                && preg_match('/(?<![0-9])' . preg_quote($field === 'mileage'
+                                    ? number_format((int) $fact[$field]) : (string) $fact[$field], '/') . '(?![0-9])/', $reply['message']) === 1;
                         }
                     }
                     foreach ($fact['values'] ?? [] as $value) {

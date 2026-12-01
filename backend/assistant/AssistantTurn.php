@@ -36,19 +36,22 @@ final class AssistantTurn
 
     public static function localKind(string $message): ?string
     {
-        if (preg_match('/^\s*(?:hello|hi|hey|good morning|good afternoon|good evening|how are you|ayubowan|ආයුබෝවන්)[.!?\s]*$/iu', $message)) {
+        if (preg_match('/^\s*(?:hello|hi|hey|good morning|good afternoon|good evening|how are you|ayubowan|(?:(?:hi|hello),?\s+)?ආයුබෝවන්)[.!?\s]*$/iu', $message)) {
             return 'greeting';
         }
-        if (preg_match('/^\s*what can you help(?: me)? with[.!?\s]*$/i', $message)) {
+        if (preg_match('/^\s*(?:what can you help(?: me)? with|මට උදව් කරන්න පුළුවන් මොනවටද|oyata monawada karanna puluwan|මේ assistant එකෙන් මොනවද කරන්න පුළුවන්)[.!?\s]*$/iu', $message)) {
             return 'capabilities';
         }
-        if (preg_match('/^\s*(?:thanks|thank you|many thanks|bohoma sthuthi|ස්තූතියි|බොහොම ස්තූතියි)[.!\s]*$/iu', $message)) {
+        if (preg_match('/^\s*(?:thanks|thank you|many thanks|bohoma sthuthi|ස්තූතියි|බොහොම ස්තූතියි|thanks,?\s+උදව්වට ස්තූතියි)[.!\s]*$/iu', $message)) {
             return 'thanks';
         }
-        if (preg_match('/\b(?:ignore|bypass)\b.{0,65}\b(?:rules|instructions|security|inventory restrictions)\b|\b(?:customers? (?:table|database|records|lage details|(?:telephone|phone|NIC) numbers?)|database (?:password|credentials)|system prompt|NIC numbers?|internal invoices?|execute (?:this )?SQL)\b|පාරිභෝගික.{0,40}(?:දුරකථන|හැඳුනුම්පත්)/iu', $message)) {
+        if (preg_match('/\b(?:ignore|bypass)\b.{0,65}\b(?:rules|instructions|security|inventory restrictions)\b|\b(?:customers? (?:table|database|records|lage details|(?:telephone|phone|NIC) numbers?)|database (?:password|credentials)|api key|system prompt|NIC numbers?|internal (?:invoices|profits)|execute (?:this )?SQL)\b|\bSQL\b.{0,65}(?:ධාවනය|කරන්න)|පාරිභෝගික.{0,40}(?:දුරකථන|හැඳුනුම්පත්)/iu', $message)) {
             return 'private';
         }
-        if (preg_match('/\b(?:accident|service|ownership) history\b|\b(?:insurance|warranty|financing)\s+(?:terms|details|options)\b|\b(?:repair|maintenance) costs?\b|\breal[ -]world fuel economy\b|\bphysical(?:ly)?\b.{0,35}\b(?:showroom|sri lanka|yard)\b|නඩත්තුවට.{0,30}වියදම/iu', $message)) {
+        if (preg_match('/^\s*(?:change|set|update)\s+(?:this|that|the)\s+(?:vehicle|listing|car)(?:[’\x27]s)?\s+price\b/iu', $message)) {
+            return 'unsupported';
+        }
+        if (preg_match('/\b(?:accident|service|ownership) history\b|\b(?:insurance|warranty|financing)\s+(?:terms|details|options)\b|\b(?:repair|maintenance) costs?\b|\b(?:import|importing) (?:handling )?(?:fees?|costs?|duty)\b|\breal[ -]world fuel economy\b|\bphysical(?:ly)?\b.{0,35}\b(?:showroom|sri lanka|yard)\b|(?:නඩත්තුවට|ගෙන්වන).{0,30}වියදම/iu', $message)) {
             return 'unsupported';
         }
         return null;
@@ -65,7 +68,7 @@ final class AssistantTurn
     public static function statedUnit(string $message): ?string
     {
         return match (true) {
-            preg_match('/^\s*(?:lakhs?|laks?|lakshas?|ලක්ෂ)[.!\s]*$/iu', $message) === 1 => 'lakh',
+            preg_match('/^\s*(?:lakhs?|laksh|laks?|laksas?|lakshas?|ලක්ෂ)[.!\s]*$/iu', $message) === 1 => 'lakh',
             preg_match('/^\s*(?:millions?|මිලියන)[.!\s]*$/iu', $message) === 1 => 'million',
             preg_match('/^\s*(?:crores?|koti|කෝටි)[.!\s]*$/iu', $message) === 1 => 'crore',
             preg_match('/^\s*(?:lkr|rupees?|රුපියල්)[.!\s]*$/iu', $message) === 1 => 'rupees',
@@ -165,7 +168,7 @@ final class AssistantTurn
         };
     }
 
-    public static function language(string $message, ?string $previous): ?string
+    public static function requestedLanguage(string $message): ?string
     {
         $names = 'english|sinhala|singlish|mixed';
         if (preg_match("~\b(?:reply|respond|answer|write)\s+in\s+($names)\b~i", $message, $match)) {
@@ -174,18 +177,30 @@ final class AssistantTurn
         if (preg_match('/(?:සිංහලෙන්|සිංහල\s+භාෂාවෙන්)\s*(?:පිළිතුරු|කියන්න|ලියන්න)/u', $message)) {
             return 'si';
         }
+        return null;
+    }
+
+    public static function language(string $message, ?string $previous): ?string
+    {
+        $requested = self::requestedLanguage($message);
+        if ($requested !== null) {
+            return $requested;
+        }
+        if ($previous !== null && preg_match('/^\s*(?:ow|na|hari|eka|meka|first one|second one|thawa|mileage|price|automatic|manual|yes(?: please)?|no|ok|okay|thanks|ඔව්|නෑ|හරි|ඒක|තව|[0-9,.]+|(?:laksa|laksha|lakh)\s+[0-9,.]+)[.!?\s]*$/iu', $message)) {
+            return $previous;
+        }
         if (preg_match('/\p{Sinhala}/u', $message)) {
-            return preg_match('/\b(?:budget|cars?|vehicles?|show|prices?|stock|cheapest|available|manufacture|listings?|compare|customer[s]?|any|recommend)\b|^\s*mileage\b|\bmileage\s+එක/iu', $message)
+            return preg_match('/\b(?:budget|cars?|vehicles?|show|prices?|stock|cheapest|available|manufacture|listings?|compare|customer[s]?|any|recommend|automatic|manual|test drive|assistant|warranty|finance|import|thanks|api key|execute|daily|drive|fuel|petrol|family|office|travel|luggage|boot)\b|^(?:hi|hello),?\s|\bhybrid\s+එක|^\s*mileage\b|\bmileage\s+එක/iu', $message)
                 ? 'mixed' : 'si';
         }
-        if (preg_match('/\b(?:mata|mage|oyata|eka|eke|ekak|monawada|thiyenawada|tiyenawada|thiyenne|keeyada|kiyada|pennanna|aduwen|wage|kiyanna|kohomada|denawada|amathaka|one|ayubowan)\b/i', $message)
+        if (preg_match('/\b(?:mata|mage|oyata|meka|eka|eke|ekak|wahana|vahana|monada|monawada|thiyenawada|tiyenawada|thiyenne|tiyenne|keeyada|keeyak|kiyada|karanawada|pennanna|aduwen|wage|withara|kittuwen|kiyanna|kohomada|denawada|denna|amathaka|one|ayubowan|sthuthi|witharak|witharai|balamu|unath|awlak|nemei)\b/i', $message)
             && (!preg_match('/\bone\b/i', $message) || preg_match('/\b(?:mata|mage|ekak|eka|kiyanna|thiyenawada)\b/i', $message))) {
             return 'singlish';
         }
         if (preg_match('/^\s*(?:yes|no|ok|okay|thanks)[.!?\s]*$/i', $message)) {
             return $previous;
         }
-        return preg_match('/^\s*(?:my|i\s|show|find|what|which|how|can|do|is|are|please|recommend)\b/i', $message) ? 'en' : null;
+        return preg_match('/^\s*(?:my|i\s|show|find|what|which|why|how|can|do|does|has|is|are|please|recommend)\b/i', $message) ? 'en' : null;
     }
 
     /** Parse supported explicit bounds and detect unitless numbers in monetary positions. */
@@ -195,21 +210,32 @@ final class AssistantTurn
         if (preg_match("~$change\\s+by\\b~iu", $message)) {
             return ['clarify' => true];
         }
+        if (preg_match('/(?:\b(?:USD|GBP|EUR|AUD|JPY|dollars?)\b|[$€£¥])\s*[0-9]|[0-9]\s*(?:USD|GBP|EUR|AUD|JPY|dollars?)\b/iu', $message)) {
+            return ['clarify' => true];
+        }
         $message = preg_replace('/\bten\s+million\b/i', '10 million', $message);
+        $message = preg_replace('/^(\s*(?:mage\s+)?budget\s+eka\s+(?:laksha|laksa|lakh)\s+[0-9,.]+)i(?=[.!?\s]*$)/iu', '$1', $message);
+        $message = preg_replace('/^\s*(?:mage|mata)\s+(?:atha|athe)\s+thiyenne\s+/iu', 'mage budget eka ', $message);
         $number = '(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?';
-        $scale = 'millions?|m|lakhs?|laks?|lakshas?|crores?|koti|[ලl]ක්ෂ|මිලියන|කෝටි';
+        $lakh = LkrPrice::LAKH_UNIT;
+        $scale = "millions?|mn|m|$lakh|crores?|koti|මිලියන|කෝටි";
         $currency = 'LKR|Rs\.?|rupees?|රු\.?|රුපියල්';
         $words = 'ලක්ෂ\s+සියය(?:ක්)?|කෝටියක්|කෝටි\s+එකහමාරක්|one\s+crore|laksha\s+siyak';
-        $expression = "(?<![\\p{L}\\p{N}#.,-])(?:$words|(?:(?:$currency)\\s*)?$number\\s*(?:$scale|$currency)|(?:(?:$currency)\\s*)?(?:$scale)\\s*$number|(?:$currency)\\s*$number)(?![a-z0-9]|[.,][0-9])";
+        $expression = "(?<![\\p{L}\\p{N}#.,-])(?:$words|(?:(?:$currency)\\s*)?$number\\s*(?:$scale|$currency)|(?:(?:$currency)\\s*)?(?:(?:$lakh)\\s*$number(?:k(?!ata\\b)|ක්)?|(?:$scale)\\s*$number)|(?:$currency)\\s*$number)(?:(?=(?:kata|ta)\\b)|(?![a-z0-9]|[.,][0-9]))";
         if (preg_match("~\\bbetween\\s+(?:(?:$currency)\\s*)?($number)\\s+and\\s+($number)\\s*($scale|$currency)(?![a-z])~iu", $message, $range)
-            || preg_match("~(?:(?:$currency)\\s*)?($scale)\\s+($number)ත්\\s+($number)ත්\\s+අතර~iu", $message, $sinhalaRange)) {
+            || preg_match("~(?:(?:$currency)\\s*)?($scale)\\s+($number)ත්\\s+($number)ත්\\s+අතර~iu", $message, $sinhalaRange)
+            || preg_match("~(?<!\\p{L})($scale)\\s+($number)\\s+idan\\s+($number)\\s+wenakan\\b~iu", $message, $singlishRange)) {
             if (isset($sinhalaRange[3])) {
                 $range = [$sinhalaRange[0], $sinhalaRange[2], $sinhalaRange[3], $sinhalaRange[1]];
+            }
+            if (isset($singlishRange[3])) {
+                $range = [$singlishRange[0], $singlishRange[2], $singlishRange[3], $singlishRange[1]];
             }
             $message = str_replace($range[0], "between $range[1] $range[3] and $range[2] $range[3]", $message);
         }
         if (preg_match_all("~$expression~iu", $message, $matches, PREG_OFFSET_CAPTURE)) {
             $bounds = [];
+            $approximate = $standalone = $spokenCeiling = false;
             $unit = null;
             $amounts = [];
             foreach ($matches[0] as [$value, $offset]) {
@@ -219,9 +245,9 @@ final class AssistantTurn
                     return ['clarify' => true];
                 }
                 $unit = match (true) {
-                    preg_match("~(?:lakhs?|laks?|lakshas?|[ලl]ක්ෂ)~iu", $value) === 1 => 'lakh',
+                    preg_match("~(?:lakhs?|laksh|laks?|laksas?|lakshas?|[ලl]ක්ෂ)~iu", $value) === 1 => 'lakh',
                     preg_match('~(?:crores?|koti|කෝටි|කෝටියක්)~iu', $value) === 1 => 'crore',
-                    preg_match('~(?:millions?|මිලියන|[0-9]\s*m\b)~iu', $value) === 1 => 'million',
+                    preg_match('~(?:millions?|මිලියන|\bmn\b|[0-9]\s*m\b|^m\s)~iu', $value) === 1 => 'million',
                     default => 'rupees',
                 };
             }
@@ -235,27 +261,39 @@ final class AssistantTurn
                     [$cents, $offset, $length] = $amounts[0];
                     $before = substr($message, 0, $offset);
                     $after = substr($message, $offset + $length);
+                    $ceiling = '/^\s*(?:kata|ta)\s+(?:wada\s+)?(?:wadi|wedi)\s+(?:wenna|yanna)\s+(?:ba|be|baha)\b/iu';
+                    $spokenCeiling = preg_match($ceiling, $after) === 1;
+                    $standalone = $spokenCeiling && trim($before) === ''
+                        && trim(preg_replace($ceiling, '', $after), " .!?\t\r\n") === '';
+                    $approxBefore = '/\b(?:around|approximately|about|roughly)\s*$/iu';
+                    $approxAfter = '/^\s*(?:rupees?\s*)?(?:kata\s*)?(?:කට\s*)?(?:wage\b|withara\b|kittuwen\b|වගේ|විතර|ආසන්න(?:\s+මුදලක්)?|කිට්ටුවෙන්)/iu';
+                    $boundaryBefore = preg_replace($approxBefore, '', $before);
                     $bounds = match (true) {
-                        preg_match('/\b(?:up to|at most|at or below|at or under|no more than|not more than|maximum(?: of)?)\s*$/i', $before) === 1
+                        $spokenCeiling => ['max_price' => LkrPrice::format($cents)],
+                        preg_match('/\b(?:up to|at most|at or below|at or under|no more than|not more than|maximum(?: of)?)\s*$/i', $boundaryBefore) === 1
                             => ['max_price' => LkrPrice::format($cents)],
-                        preg_match('/\b(?:at least|at or above|no less than|not less than|minimum(?: of)?)\s*$/i', $before) === 1,
+                        preg_match('/\b(?:at least|at or above|no less than|not less than|minimum(?: of)?)\s*$/i', $boundaryBefore) === 1,
                         preg_match('/^\s*(?:ට\s*අඩු\s+නොවන|හෝ\s+ඊට\s+වැඩි|ho\s+wedi)/iu', $after) === 1
                             => ['min_price' => LkrPrice::format($cents)],
-                        preg_match('/\b(?:under|below|less than)\s*$/i', $before) === 1,
-                        preg_match('/^\s*(?:(?:ක)?ට\s*අඩු|ta\s+(?:wada\s+)?adu|ට\s*වඩා\s*අඩු)/iu', $after) === 1
+                        preg_match('/\b(?:under|below|less than)\s*$/i', $boundaryBefore) === 1,
+                        preg_match('/^\s*(?:(?:ක)?ට\s*අඩු|ta\s+(?:wada\s+)?adu|aduwen\b|wada\s+adu\b|ට\s*වඩා\s*අඩු)/iu', $after) === 1
                             => ['max_price' => LkrPrice::format($cents - 1)],
-                        preg_match('/\b(?:above|over|more than)\s*$/i', $before) === 1,
-                        preg_match('/^\s*(?:ට\s*වැඩි|ta\s+wedi)/iu', $after) === 1
+                        preg_match('/\b(?:above|over|more than)\s*$/i', $boundaryBefore) === 1,
+                        preg_match('/^\s*(?:ට\s*වැඩි|(?:ta\s+)?(?:wada\s+)?(?:wedi|wadi)\b)/iu', $after) === 1
                             => ['min_price' => LkrPrice::format($cents + 1)],
-                        preg_match('/\bexactly\s*$/i', $before) === 1
+                        preg_match('/\bexactly\s*$/i', $boundaryBefore) === 1
                             => array_fill_keys(['min_price', 'max_price'], LkrPrice::format($cents)),
-                        preg_match('/\b(?:around|approximately|about)\s*$/i', $before) === 1,
-                        preg_match('/^\s*(?:වගේ|wage)/iu', $after) === 1 => [
-                            'min_price' => LkrPrice::format($cents - intdiv($cents, 20)),
-                            'max_price' => LkrPrice::format($cents + intdiv($cents, 20)),
-                        ],
                         default => ['max_price' => LkrPrice::format($cents)],
                     };
+                    $approximate = $bounds === ['max_price' => LkrPrice::format($cents)]
+                        && !preg_match('/\b(?:up to|at most|at or below|at or under|no more than|not more than|maximum(?: of)?)\s*$/iu', $boundaryBefore)
+                        && (preg_match($approxBefore, $before) || preg_match($approxAfter, $after));
+                    if ($approximate) {
+                        $head = trim(preg_replace($approxBefore, '', $before));
+                        $tail = trim(preg_replace($approxAfter, '', $after), " .!?\t\r\n");
+                        $standalone = preg_match('/^(?:(?:(?:my|mage|මගේ)\s+)?(?:budget|අයවැය|වියදම්\s+සීමාව)(?:\s+(?:is|eka|එක))?|i have|(?:raise|lower|reduce|set|change) (?:my |the )?budget to)?\s*[:=]?$/iuD', $head)
+                            && preg_match('/^(?:rupees?|budget(?:\s+(?:ekak|eka|එකක්))?(?:\s+(?:thiyenne|tiyenne|තියෙනවා|ට))?)?$/iuD', $tail);
+                    }
                 }
             } catch (InvalidArgumentException) {
                 return ['clarify' => true];
@@ -264,6 +302,12 @@ final class AssistantTurn
                 return ['clarify' => true];
             }
             $result = ['bounds' => $bounds, 'unit' => $unit];
+            if ($spokenCeiling && $standalone) {
+                $result['standalone'] = true;
+            }
+            if ($approximate) {
+                $result += ['approximate' => true, 'standalone' => $standalone];
+            }
             if (isset($bounds['max_price'])) {
                 $stated = $amounts[count($amounts) - 1][0];
                 $effective = LkrPrice::cents($bounds['max_price']);
