@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { createPortal } from 'react-dom';
 import { ArrowUp, Bot, CarFront, CircleAlert, GitCompareArrows, Languages, Leaf, Minus, RotateCcw, Wallet, X } from 'lucide-react';
 import { ChatError, messageLength, messageLimit, phpChat, validMessage, type ChatClient, type Reply } from './api';
 import VehicleCard from './VehicleCard';
@@ -223,7 +224,7 @@ export default function AssistantChat() {
         ['Lowest mileage', 'Which has the lowest mileage?']]
       : [['More details', 'Show more details'], ['Lower budget', 'Show cheaper vehicles']]
     : [];
-  return (
+  return createPortal(
     <div className="automart-chat">
       {(open || closing) && (
         <section id="automart-chat-panel" ref={panel} className={`automart-chat-panel${open ? '' : ' chat-closing'}`} tabIndex={-1}
@@ -334,6 +335,6 @@ export default function AssistantChat() {
         {open ? <Minus size={20} aria-hidden="true" /> : <Bot size={21} aria-hidden="true" />}
         <span>{open ? 'Minimize' : 'Ask AI'}</span>
       </button>
-    </div>
+    </div>, document.body
   );
 }

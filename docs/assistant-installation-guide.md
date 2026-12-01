@@ -39,3 +39,12 @@ npm.cmd run dev -- --host 127.0.0.1 --port 5176 --strictPort --bypass-lock
 ```
 
 For the UI-only preview, use a separate frontend terminal, set `VITE_ASSISTANT_MOCK=1` and use port 5175. The scripted profile exercises PHP and SQL without upstream requests. See [Gemini configuration](assistant-day-4.md) for private masked input and the [deployment guide](assistant-deployment-guide.md) for live prerequisites. Launch the live profile from the same private terminal only when authorized, with `-GeminiFlashLite -Port 8188` in place of `-ScriptedAssistant`. Stop the existing PHP listener first. The model and API key belong in backend environment variables. Do not put them in browser variables.
+
+Use the read-only budget planner and then the local configuration check before an authorized live start.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\local-php.ps1 -PlanDay5 All
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\local-php.ps1 -GeminiFlashLite -CheckConfiguration
+```
+
+Neither command makes an upstream call. The configuration check reports key presence without showing its value. Check the active provider project's quota separately. Allow five calls for an initial provider-backed case, in addition to the five-request reserve. Greetings, thanks, and the supported capabilities question are answered locally by PHP when the live profile is configured. Use an authorized inventory question to verify Gemini itself.

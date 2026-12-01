@@ -36,8 +36,11 @@ final class AssistantTurn
 
     public static function localKind(string $message): ?string
     {
-        if (preg_match('/^\s*(?:hello|hi|hey|good morning|good evening|ayubowan|ආයුබෝවන්)[.!\s]*$/iu', $message)) {
+        if (preg_match('/^\s*(?:hello|hi|hey|good morning|good afternoon|good evening|how are you|ayubowan|ආයුබෝවන්)[.!?\s]*$/iu', $message)) {
             return 'greeting';
+        }
+        if (preg_match('/^\s*what can you help(?: me)? with[.!?\s]*$/i', $message)) {
+            return 'capabilities';
         }
         if (preg_match('/^\s*(?:thanks|thank you|many thanks|bohoma sthuthi|ස්තූතියි|බොහොම ස්තූතියි)[.!\s]*$/iu', $message)) {
             return 'thanks';

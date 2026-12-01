@@ -289,6 +289,41 @@ async function main() {
     }
     await includes('Mock preview');
     await includes('Find your next car.');
+    await viewport(1440, 520);
+    await until(() => evaluate(`(() => {
+      const panel = document.querySelector('.automart-chat-panel');
+      const nav = document.querySelector('nav');
+      const header = panel.querySelector('.chat-header');
+      const rect = header.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = Math.max(rect.top, nav.getBoundingClientRect().top) + 5;
+      const tax = nav.querySelector('a[href="/tax-calculation"]').getBoundingClientRect();
+      const taxX = tax.left + tax.width / 2;
+      const taxY = tax.top + tax.height / 2;
+      return y < Math.min(rect.bottom, nav.getBoundingClientRect().bottom)
+        && header.contains(document.elementFromPoint(x, y))
+        && header.contains(document.elementFromPoint(taxX, taxY));
+    })()`), 'chat header above overlapping desktop navigation and Tax Calculation link');
+    await viewport(390, 844, true);
+    await until(() => evaluate(`[...document.querySelectorAll('.chat-header button')].every(button => {
+      const rect = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+    })`), 'all mobile chat header buttons reachable');
+    await viewport(1440, 900);
+    assert.equal(await evaluate(`import('/src/components/assistant/mock.ts').then(async ({ createMockChat }) => {
+      const client = createMockChat();
+      const cases = [
+        ['Hello.', 'Hello! Welcome to D&N Automart. How can I help you find your next vehicle?'],
+        ['Hi.', 'Hello! Welcome'], ['Good morning.', 'Hello! Welcome'], ['How are you?', 'Hello! Welcome'],
+        ['Thank you.', 'You’re welcome'], ['ආයුබෝවන්.', 'සාදරයෙන් පිළිගනිමු'],
+        ['What can you help me with?', 'compare vehicles'], ['Nice to meet you.', 'in this preview'],
+      ];
+      const results = await Promise.all(cases.map(async ([input, expected]) => {
+        const { reply } = await client.send(input, new AbortController().signal);
+        return reply.vehicles.length === 0 && !reply.clarificationRequired && reply.message.includes(expected);
+      }));
+      return results.every(Boolean);
+    })`), true, 'Mock social replies contain no cards');
     await evaluate('Promise.race([document.fonts.ready.then(() => true), new Promise(resolve => setTimeout(resolve, 2500))])');
     await wait(450);
     await screenshot('desktop-welcome');

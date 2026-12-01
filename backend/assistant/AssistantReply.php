@@ -10,7 +10,8 @@ final class AssistantReply
 
     private const COPY = [
         'en' => [
-            'greeting' => 'Welcome to D&N Automart. What kind of vehicle are you looking for?',
+            'greeting' => 'Hello! Welcome to D&N Automart. How can I help you find your next vehicle?',
+            'capabilities' => 'I can help you find available vehicles within your budget, check listing details, and compare vehicles. What would you like to find?',
             'thanks' => 'You’re welcome. I’m here if you have another vehicle question.',
             'clarify_budget' => 'What is your budget in LKR? You can also give it in lakhs or millions.',
             'clarify_vehicle' => 'Which listing would you like me to check?',
