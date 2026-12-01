@@ -18,4 +18,4 @@ Start with the [Windows installation guide](docs/assistant-installation-guide.md
 node tests/run-assistant-tools.cjs --day9 --browser
 ```
 
-See the [Day 10 handover index](docs/assistant-day-10.md) for architecture, API contracts, user guides, maintenance, risk and sign-off. The release candidate is suitable for local review. Public assistant deployment, staging MariaDB, authenticated administrative acceptance and live Gemini acceptance remain gated. Keep SQL exports, local credentials and test artifacts out of Git.
+See the [assistant handover](docs/assistant-handover.md) for architecture, API contracts, user guides, maintenance, risk and sign-off. The release candidate is suitable for local review. Public assistant deployment, staging MariaDB, authenticated administrative acceptance and live Gemini acceptance remain gated. Keep SQL exports, local credentials and test artifacts out of Git.

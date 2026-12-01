@@ -1,0 +1,15 @@
+# Assistant handover
+
+- [Installation and startup](assistant-installation-guide.md)
+- [Architecture and database boundaries](assistant-architecture.md)
+- [Chat, media and inventory API](assistant-api-reference.md)
+- [Customer and multilingual guide](assistant-user-manual.md)
+- [Offline demonstration](assistant-demo-guide.md)
+- [Security and privacy](assistant-security-guide.md)
+- [Staging, deployment and rollback](assistant-deployment-guide.md)
+- [Maintenance and troubleshooting](assistant-maintenance-guide.md)
+- [Final testing report](assistant-final-testing-report.md)
+- [Final project report](assistant-final-project-report.md)
+- [Deliverables and company sign-off](assistant-handover-checklist.md)
+- [Dependency security audit](assistant-dependency-security-audit.md)
+- [Historical live evaluation results](assistant-live-evaluation.md)

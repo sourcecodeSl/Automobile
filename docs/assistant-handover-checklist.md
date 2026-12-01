@@ -5,7 +5,7 @@
 | Application | `front end/`, `backend/` | Candidate verified in the local synthetic environment. Engineers and QA. |
 | Config and database | `scripts/assistant.env.example`, `scripts/assistant-public-inventory.sql` and local fixture scripts | Reviewed examples and read-only view definitions. Installers and DBA. |
 | Offline verification | `tests/`, [final testing report](assistant-final-testing-report.md) | Executed assistant regression. QA and security. |
-| Guides and handover | [Day 10 index](assistant-day-10.md) | Customer, maintainer, staging owner and approver. |
+| Guides and handover | [Assistant handover](assistant-handover.md) | Customer, maintainer, staging owner and approver. |
 | Benchmark evidence | Ignored `.local-dev/gemini-eval-*.jsonl` | Historical scores preserved. Current live delivery pending. |
 | Screenshots | Ignored `.local-dev/assistant-day9-ranking-desktop.png` and `.local-dev/assistant-day9-comparison-mobile.png` | Synthetic browser evidence for QA and the demo owner. |
 | Local release artifacts | Ignored `.local-dev/assistant-rc1.json` and `front end/dist/` | Reproducible local fingerprint and build. Release engineer. |

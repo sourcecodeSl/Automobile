@@ -38,7 +38,16 @@ Remove-Item Env:VITE_ASSISTANT_MOCK -ErrorAction SilentlyContinue
 npm.cmd run dev -- --host 127.0.0.1 --port 5176 --strictPort --bypass-lock
 ```
 
-For the UI-only preview, use a separate frontend terminal, set `VITE_ASSISTANT_MOCK=1` and use port 5175. The scripted profile exercises PHP and SQL without upstream requests. See [Gemini configuration](assistant-day-4.md) for private masked input and the [deployment guide](assistant-deployment-guide.md) for live prerequisites. Launch the live profile from the same private terminal only when authorized, with `-GeminiFlashLite -Port 8188` in place of `-ScriptedAssistant`. Stop the existing PHP listener first. The model and API key belong in backend environment variables. Do not put them in browser variables.
+For the UI-only preview, use a separate frontend terminal, set `VITE_ASSISTANT_MOCK=1` and use port 5175. The scripted profile exercises PHP and SQL without upstream requests. See the [deployment guide](assistant-deployment-guide.md) for live prerequisites. Launch the live profile from the private terminal only when authorized, with `-GeminiFlashLite -Port 8188` in place of `-ScriptedAssistant`. Stop the existing PHP listener first. The model and API key belong in backend environment variables. Do not put them in browser variables.
+
+If the private terminal does not already hold your key, enter it through a masked prompt.
+
+```powershell
+$geminiSecret = Read-Host 'Gemini API key' -AsSecureString
+$env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new('', $geminiSecret).Password
+$geminiSecret.Dispose()
+Remove-Variable geminiSecret
+```
 
 Use the read-only budget planner and then the local configuration check before an authorized live start.
 
